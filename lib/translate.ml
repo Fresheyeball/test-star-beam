@@ -123,17 +123,28 @@ and translate_name env ((mod_path, name) as path) =
     end
 
 (** Eta-expand a short-circuit operator when referenced without application *)
-and translate_short_circuit_ref env _path =
+and translate_short_circuit_ref env path =
+  let is_and = match Runtime.is_short_circuit_op path with
+    | Some b -> b | None -> true
+  in
   let (va, env') = fresh_var env "A" in
   let (vb, _env'') = fresh_var env' "B" in
-  (* Both && and || as a bare reference become fun(A, B) -> case A of ... *)
-  CE.E_fun ([va; vb],
-    CE.E_case (CE.E_var va,
-      [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
-             cl_guard = true_guard; cl_body = CE.E_var vb }
-      ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
-             cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "false") }
-      ]))
+  if is_and then
+    CE.E_fun ([va; vb],
+      CE.E_case (CE.E_var va,
+        [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
+               cl_guard = true_guard; cl_body = CE.E_var vb }
+        ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
+               cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "false") }
+        ]))
+  else
+    CE.E_fun ([va; vb],
+      CE.E_case (CE.E_var va,
+        [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
+               cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "true") }
+        ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
+               cl_guard = true_guard; cl_body = CE.E_var vb }
+        ]))
 
 (** Let binding — non-recursive becomes E_let, recursive becomes E_letrec *)
 and translate_let env (flavor, defs) body =
@@ -173,14 +184,15 @@ and count_lambdas = function
 
 (** Function application — handle builtins, short-circuit ops, saturated/partial/over *)
 and translate_app env f args =
-  let translated_args = List.map (translate_expr env) args in
   match f with
   | FA.E_name path ->
-    (* Short-circuit boolean operators get case-expression desugaring *)
+    (* Short-circuit operators must be checked BEFORE eagerly translating args,
+       because the whole point is to not evaluate the second arg unconditionally. *)
     begin match Runtime.is_short_circuit_op path with
     | Some is_and ->
       translate_short_circuit env is_and args
     | None ->
+      let translated_args = List.map (translate_expr env) args in
       begin match Runtime.lookup path with
       | Some b ->
         let applied = List.length args in
@@ -226,6 +238,7 @@ and translate_app env f args =
       end
     end
   | _ ->
+    let translated_args = List.map (translate_expr env) args in
     CE.E_apply (translate_expr env f, translated_args)
 
 (** Short-circuit && and || — desugar to case expressions.

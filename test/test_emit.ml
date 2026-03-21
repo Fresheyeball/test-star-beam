@@ -249,6 +249,30 @@ let test_emit_try_erlc () =
   Alcotest.(check bool) "contains try" true (contains text "try");
   assert_erlc_accepts "erlc accepts try module" text
 
+(** Verify E_try with single success var emits without angle brackets *)
+let test_emit_try_single_var () =
+  let text = emit_expr
+    (E_try (E_lit (Lit_atom "ok"), ["R"], E_var "R",
+            ["_C"; "_R"; "_S"], E_lit (Lit_atom "error"))) in
+  (* Single var should NOT have <R>, just R *)
+  Alcotest.(check bool) "no angle brackets on single var"
+    false (contains text "<R>");
+  Alcotest.(check bool) "has bare R" true (contains text "of R ->")
+
+(** Verify E_let with single var emits without angle brackets *)
+let test_emit_let_single_var () =
+  let text = emit_expr
+    (E_let (["X"], E_lit (Lit_integer "1"), E_var "X")) in
+  Alcotest.(check bool) "no angle brackets" false (contains text "<X>");
+  Alcotest.(check bool) "has let X" true (contains text "let X =")
+
+(** Verify E_let with multiple vars uses angle brackets *)
+let test_emit_let_multi_var () =
+  let text = emit_expr
+    (E_let (["X"; "Y"], E_tuple [E_lit (Lit_integer "1"); E_lit (Lit_integer "2")],
+            E_var "X")) in
+  Alcotest.(check bool) "has angle brackets" true (contains text "<X, Y>")
+
 let test_emit_empty_module () =
   let m = { mod_name = "empty"; mod_exports = []; mod_attrs = []; mod_defs = [] } in
   let text = emit_module m in
@@ -281,6 +305,9 @@ let () =
         [ Alcotest.test_case "seq" `Quick test_emit_seq
         ; Alcotest.test_case "primop" `Quick test_emit_primop
         ; Alcotest.test_case "catch" `Quick test_emit_catch
+        ; Alcotest.test_case "try single var" `Quick test_emit_try_single_var
+        ; Alcotest.test_case "let single var" `Quick test_emit_let_single_var
+        ; Alcotest.test_case "let multi var" `Quick test_emit_let_multi_var
         ]
     ; "modules",
         [ Alcotest.test_case "hello structure" `Quick test_emit_hello_module

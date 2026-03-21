@@ -283,13 +283,72 @@ let test_factorial_emits_valid () =
   Alcotest.(check bool) "contains case" true (contains text "case");
   Alcotest.(check bool) "contains multiply" true (contains text "'*'")
 
-let test_bool_short_circuit () =
+let test_bool_short_circuit_and () =
   let cerl = translate_module bool_module in
   let def = List.hd cerl.CE.mod_defs in
   (* && should produce a case expression, NOT a call to erlang:and *)
   Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
   let text = emit cerl in
-  Alcotest.(check bool) "no erlang:and call" false (contains text "'and'")
+  Alcotest.(check bool) "no erlang:and call" false (contains text "'and'");
+  (* The true branch should evaluate B, the false branch should return 'false' *)
+  Alcotest.(check bool) "contains 'false' literal" true (contains text "'false'")
+
+let or_module : fstar_module =
+  { m_name = ["Test"; "Or"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "either"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "bool")),
+                                    Ty_fun (Ty_named ([], (["Prims"], "bool")),
+                                      Ty_named ([], (["Prims"], "bool")))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "a"; b_ty = Ty_named ([], (["Prims"], "bool")) }
+                ; { b_name = "b"; b_ty = Ty_named ([], (["Prims"], "bool")) }
+                ],
+                E_app (E_name (["Prims"], "op_BarBar"), [E_var "a"; E_var "b"]))
+            }
+          ])
+      ]
+  }
+
+let test_bool_short_circuit_or () =
+  let cerl = translate_module or_module in
+  let def = List.hd cerl.CE.mod_defs in
+  Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
+  let text = emit cerl in
+  Alcotest.(check bool) "no erlang:or call" false (contains text "'or'");
+  (* The true branch should return 'true', the false branch should evaluate B *)
+  Alcotest.(check bool) "contains 'true' literal" true (contains text "'true'")
+
+(** Test || as a bare reference (not applied) — should eta-expand with correct semantics *)
+let or_ref_module : fstar_module =
+  { m_name = ["Test"; "OrRef"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "get_or"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")),
+                                    Ty_fun (Ty_named ([], (["Prims"], "bool")),
+                                      Ty_fun (Ty_named ([], (["Prims"], "bool")),
+                                        Ty_named ([], (["Prims"], "bool"))))))
+            ; ld_add_unit = true
+            ; ld_body = E_name (["Prims"], "op_BarBar")
+            }
+          ])
+      ]
+  }
+
+let test_or_bare_ref () =
+  let cerl = translate_module or_ref_module in
+  let _def = List.hd cerl.CE.mod_defs in
+  (* Should be fun(_unit) -> fun(A, B) -> case A of 'true' -> 'true'; 'false' -> B end *)
+  let text = emit cerl in
+  Alcotest.(check bool) "no erlang:or" false (contains text "'or'");
+  Alcotest.(check bool) "has case" true (contains text "case");
+  (* The || bare ref should return 'true' in the true branch, not the second arg *)
+  Alcotest.(check bool) "true branch returns true" true (contains text "'true'")
 
 let test_if_no_else () =
   let cerl = translate_module if_no_else_module in
@@ -331,7 +390,10 @@ let () =
         ; Alcotest.test_case "factorial emits" `Quick test_factorial_emits_valid
         ]
     ; "boolean",
-        [ Alcotest.test_case "short-circuit &&" `Quick test_bool_short_circuit ]
+        [ Alcotest.test_case "short-circuit &&" `Quick test_bool_short_circuit_and
+        ; Alcotest.test_case "short-circuit ||" `Quick test_bool_short_circuit_or
+        ; Alcotest.test_case "|| bare reference" `Quick test_or_bare_ref
+        ]
     ; "control",
         [ Alcotest.test_case "if without else" `Quick test_if_no_else ]
     ; "records",

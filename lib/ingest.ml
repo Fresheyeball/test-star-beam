@@ -12,8 +12,3 @@
     TODO: Link against fstar.compiler and implement real deserialization. *)
 let load_ast (_path : string) : Fstar_ast.fstar_module =
   failwith "ingest: not yet implemented — requires fstar.compiler linkage"
-
-(** Placeholder: parse a module name from a .ast filename *)
-let module_name_of_path path =
-  let base = Filename.remove_extension (Filename.basename path) in
-  String.split_on_char '.' base

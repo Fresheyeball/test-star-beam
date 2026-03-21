@@ -32,8 +32,7 @@ let escape_string s =
   |> List.of_seq |> String.concat ""
 
 (** Emit a value list: single value as-is, multiple in <...> *)
-let value_list vars =
-  match vars with
+let value_list = function
   | [v] -> v
   | vs -> "<" ^ join ", " vs ^ ">"
 

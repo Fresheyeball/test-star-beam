@@ -24,24 +24,16 @@ let mangle_module = function
   | [] -> "unnamed"
   | parts -> String.lowercase_ascii (String.concat "_" parts)
 
+(** Escape all characters after the first in a variable name *)
+let escape_tail s =
+  chars_of_string s |> List.tl
+  |> List.map escape_char |> String.concat ""
+
 (** F* variable to Core Erlang variable (must start uppercase or _) *)
 let mangle_var = function
   | "" -> "_"
-  | s when s.[0] = '_' ->
-    (* Still escape special chars in the tail *)
-    let head = String.make 1 '_' in
-    let tail =
-      chars_of_string s |> List.tl
-      |> List.map escape_char |> String.concat ""
-    in
-    head ^ tail
-  | s ->
-    let head = String.make 1 (Char.uppercase_ascii s.[0]) in
-    let tail =
-      chars_of_string s |> List.tl
-      |> List.map escape_char |> String.concat ""
-    in
-    head ^ tail
+  | s when s.[0] = '_' -> "_" ^ escape_tail s
+  | s -> String.make 1 (Char.uppercase_ascii s.[0]) ^ escape_tail s
 
 (** Constructor name — preserve case, used as atom *)
 let mangle_ctor (_path, name) = name

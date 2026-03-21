@@ -8,11 +8,12 @@ open Cmdliner
 let write_file path contents =
   try
     let oc = open_out path in
-    output_string oc contents;
-    close_out oc;
+    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
+      output_string oc contents);
     Ok ()
   with
   | Sys_error msg -> Error (Printf.sprintf "Cannot write %s: %s" path msg)
+  | exn -> Error (Printf.sprintf "Cannot write %s: %s" path (Printexc.to_string exn))
 
 (* ── Commands ────────────────────────────────────────────────── *)
 
