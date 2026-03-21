@@ -1,0 +1,7 @@
+(tests
+ (names test_emit test_translate test_name_mangling)
+ (libraries fstar_beam alcotest))
+
+(executable
+ (name gen_test_core)
+ (libraries fstar_beam))

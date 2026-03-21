@@ -1,0 +1,11 @@
+opam-version: "2.0"
+name: "fstar_beam"
+version: "0.1.0"
+synopsis: "F* to Core Erlang extraction backend for the BEAM VM"
+depends: [
+  "ocaml" {>= "5.0"}
+  "dune" {>= "3.0"}
+  "cmdliner"
+  "alcotest" {with-test}
+]
+build: ["dune" "build" "-p" name "-j" jobs]

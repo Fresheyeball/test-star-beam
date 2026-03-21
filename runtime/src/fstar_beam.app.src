@@ -1,0 +1,7 @@
+{application, fstar_beam,
+ [{description, "FStarBeam runtime support for extracted F* code"},
+  {vsn, "0.1.0"},
+  {modules, [fstar_pervasives, fstar_list, fstar_option,
+             fstar_string, fstar_int, fstar_map, fstar_io]},
+  {registered, []},
+  {applications, [kernel, stdlib]}]}.

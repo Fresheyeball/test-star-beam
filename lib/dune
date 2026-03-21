@@ -1,0 +1,3 @@
+(library
+ (name fstar_beam)
+ (public_name fstar_beam))

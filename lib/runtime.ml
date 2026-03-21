@@ -1,0 +1,71 @@
+(** F* stdlib → BEAM builtin mapping table.
+    When the translator encounters a call to a known F* function,
+    it emits a Core Erlang remote call to the mapped Erlang module:function. *)
+
+type builtin = {
+  erl_mod : string;
+  erl_fun : string;
+  arity : int;
+}
+
+(** Lookup table keyed by (F* module path, function name) *)
+let builtin_map : ((string list * string) * builtin) list =
+  [ (* Arithmetic *)
+    (["Prims"], "op_Addition"),       { erl_mod = "erlang"; erl_fun = "+"; arity = 2 }
+  ; (["Prims"], "op_Subtraction"),    { erl_mod = "erlang"; erl_fun = "-"; arity = 2 }
+  ; (["Prims"], "op_Multiply"),       { erl_mod = "erlang"; erl_fun = "*"; arity = 2 }
+  ; (["Prims"], "op_Division"),       { erl_mod = "erlang"; erl_fun = "div"; arity = 2 }
+  ; (["Prims"], "op_Modulus"),        { erl_mod = "erlang"; erl_fun = "rem"; arity = 2 }
+  (* Comparison *)
+  ; (["Prims"], "op_Equality"),       { erl_mod = "erlang"; erl_fun = "=:="; arity = 2 }
+  ; (["Prims"], "op_disEquality"),    { erl_mod = "erlang"; erl_fun = "=/="; arity = 2 }
+  ; (["Prims"], "op_LessThan"),       { erl_mod = "erlang"; erl_fun = "<"; arity = 2 }
+  ; (["Prims"], "op_LessThanOrEqual"),{ erl_mod = "erlang"; erl_fun = "=<"; arity = 2 }
+  ; (["Prims"], "op_GreaterThan"),    { erl_mod = "erlang"; erl_fun = ">"; arity = 2 }
+  ; (["Prims"], "op_GreaterThanOrEqual"), { erl_mod = "erlang"; erl_fun = ">="; arity = 2 }
+  (* Boolean *)
+  ; (["Prims"], "op_Negation"),       { erl_mod = "erlang"; erl_fun = "not"; arity = 1 }
+  ; (["Prims"], "op_AmpAmp"),         { erl_mod = "erlang"; erl_fun = "and"; arity = 2 }
+  ; (["Prims"], "op_BarBar"),         { erl_mod = "erlang"; erl_fun = "or"; arity = 2 }
+  (* List operations *)
+  ; (["FStar";"List";"Tot";"Base"], "map"),    { erl_mod = "lists"; erl_fun = "map"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "length"), { erl_mod = "erlang"; erl_fun = "length"; arity = 1 }
+  ; (["FStar";"List";"Tot";"Base"], "append"), { erl_mod = "erlang"; erl_fun = "++"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "hd"),     { erl_mod = "erlang"; erl_fun = "hd"; arity = 1 }
+  ; (["FStar";"List";"Tot";"Base"], "tl"),     { erl_mod = "erlang"; erl_fun = "tl"; arity = 1 }
+  ; (["FStar";"List";"Tot";"Base"], "rev"),    { erl_mod = "lists"; erl_fun = "reverse"; arity = 1 }
+  (* IO *)
+  ; (["FStar";"IO"], "print_string"),          { erl_mod = "io"; erl_fun = "put_chars"; arity = 1 }
+  ; (["FStar";"IO"], "print_newline"),         { erl_mod = "fstar_io"; erl_fun = "print_newline"; arity = 1 }
+  (* String *)
+  ; (["FStar";"String"], "length"),            { erl_mod = "erlang"; erl_fun = "byte_size"; arity = 1 }
+  ; (["FStar";"String"], "concat"),            { erl_mod = "fstar_string"; erl_fun = "concat"; arity = 2 }
+  (* Pervasives *)
+  ; (["FStar";"Pervasives"], "fst"),           { erl_mod = "erlang"; erl_fun = "element"; arity = 2 }
+  ; (["FStar";"Pervasives"], "snd"),           { erl_mod = "erlang"; erl_fun = "element"; arity = 2 }
+  ; (["Prims"], "failwith"),                   { erl_mod = "erlang"; erl_fun = "error"; arity = 1 }
+  ; (["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_list"; arity = 1 }
+  ]
+
+let lookup (path : string list * string) : builtin option =
+  List.assoc_opt path builtin_map
+
+(** Special paths that get native BEAM representation *)
+
+let is_list_nil = function
+  | (["FStar";"Pervasives";"Native"], "Nil")
+  | (["Prims"], "Nil") -> true
+  | _ -> false
+
+let is_list_cons = function
+  | (["FStar";"Pervasives";"Native"], "Cons")
+  | (["Prims"], "Cons") -> true
+  | _ -> false
+
+let is_option_none = function
+  | (["FStar";"Pervasives";"Native"], "None") -> true
+  | _ -> false
+
+let is_option_some = function
+  | (["FStar";"Pervasives";"Native"], "Some") -> true
+  | _ -> false
