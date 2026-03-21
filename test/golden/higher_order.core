@@ -1,0 +1,18 @@
+module 'beam_higherorder' ['apply_twice'/2,
+                    'incr'/1,
+                    'main'/1]
+    attributes []
+
+'apply_twice'/2 =
+    fun (F, X) ->
+          apply F (apply F (X))
+
+'incr'/1 =
+    fun (N) ->
+          call 'erlang':'+' (N, 1)
+
+'main'/1 =
+    fun (_unit) ->
+          do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (apply 'apply_twice'/2 ('incr'/1, 5)))
+        call 'io':'put_chars' ("\n")
+end

@@ -1,0 +1,12 @@
+module 'beam_locallet' ['main'/1]
+    attributes []
+
+'main'/1 =
+    fun (_unit) ->
+          let X =
+            10
+        in  let Y =
+            call 'erlang':'*' (X, 3)
+        in  do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (Y))
+        call 'io':'put_chars' ("\n")
+end

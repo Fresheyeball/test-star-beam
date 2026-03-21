@@ -1,0 +1,30 @@
+module 'beam_boolean' ['main'/1]
+    attributes []
+
+'main'/1 =
+    fun (_unit) ->
+          do  call 'io':'put_chars' (case case 'true' of
+          'true' when 'true' ->
+              'false'
+          'false' when 'true' ->
+              'false'
+        end of
+          'true' when 'true' ->
+              "true"
+          'false' when 'true' ->
+              "false"
+        end)
+        do  call 'io':'put_chars' ("\n")
+        do  call 'io':'put_chars' (case case 'false' of
+          'true' when 'true' ->
+              'true'
+          'false' when 'true' ->
+              'true'
+        end of
+          'true' when 'true' ->
+              "true"
+          'false' when 'true' ->
+              "false"
+        end)
+        call 'io':'put_chars' ("\n")
+end

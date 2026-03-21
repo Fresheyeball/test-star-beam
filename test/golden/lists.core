@@ -1,0 +1,18 @@
+module 'beam_lists' ['hd_or_zero'/1,
+                    'main'/1]
+    attributes []
+
+'hd_or_zero'/1 =
+    fun (Xs) ->
+          case Xs of
+          [H | _] when 'true' ->
+              H
+          [] when 'true' ->
+              0
+        end
+
+'main'/1 =
+    fun (_unit) ->
+          do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (apply 'hd_or_zero'/1 ([42 | []])))
+        call 'io':'put_chars' ("\n")
+end

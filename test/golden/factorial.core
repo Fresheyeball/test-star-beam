@@ -1,0 +1,18 @@
+module 'beam_factorial' ['fac'/1,
+                    'main'/1]
+    attributes []
+
+'fac'/1 =
+    fun (N) ->
+          case call 'erlang':'=:=' (N, 0) of
+          'true' when 'true' ->
+              1
+          'false' when 'true' ->
+              call 'erlang':'*' (N, apply 'fac'/1 (call 'erlang':'-' (N, 1)))
+        end
+
+'main'/1 =
+    fun (_unit) ->
+          do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (apply 'fac'/1 (10)))
+        call 'io':'put_chars' ("\n")
+end

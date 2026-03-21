@@ -1,7 +1,20 @@
+(library
+ (name beam_cases)
+ (modules beam_cases)
+ (libraries fstar_beam))
+
 (tests
- (names test_emit test_translate test_name_mangling)
- (libraries fstar_beam alcotest))
+ (names test_emit test_translate test_name_mangling test_beam)
+ (modules test_emit test_translate test_name_mangling test_beam)
+ (libraries fstar_beam beam_cases alcotest)
+ (deps (glob_files golden/*.core) (glob_files golden/*.expected)))
 
 (executable
  (name gen_test_core)
+ (modules gen_test_core)
  (libraries fstar_beam))
+
+(executable
+ (name gen_golden)
+ (modules gen_golden)
+ (libraries fstar_beam beam_cases))
