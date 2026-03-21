@@ -279,6 +279,16 @@ let test_emit_empty_module () =
   Alcotest.(check bool) "valid empty module" true (contains text "module 'empty' []");
   assert_erlc_accepts "erlc accepts empty module" text
 
+let test_emit_constants_and_attrs () =
+  check_string "const tuple" "{1, 'a'}"
+    (emit_constant (Const_tuple [Const_lit (Lit_integer "1"); Const_lit (Lit_atom "a")]));
+  check_string "const cons" "[1 | []]"
+    (emit_constant (Const_cons (Const_lit (Lit_integer "1"), Const_lit Lit_nil)));
+  let m = { mod_name = "vsn_mod"; mod_exports = []; mod_attrs = [("vsn", Const_lit (Lit_integer "1"))]; mod_defs = [] } in
+  let text = emit_module m in
+  Alcotest.(check bool) "attr in module" true (contains text "'vsn' = 1");
+  assert_erlc_accepts "erlc accepts module with attrs" text
+
 (* ── Suite ───────────────────────────────────────────────────── *)
 
 let () =
@@ -318,5 +328,6 @@ let () =
         ; Alcotest.test_case "seq erlc" `Quick test_emit_seq_erlc
         ; Alcotest.test_case "try erlc" `Quick test_emit_try_erlc
         ; Alcotest.test_case "empty module" `Quick test_emit_empty_module
+        ; Alcotest.test_case "constants and attrs" `Quick test_emit_constants_and_attrs
         ]
     ]

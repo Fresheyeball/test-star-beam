@@ -457,35 +457,164 @@ let test_list_constructor () =
   in
   Alcotest.(check bool) "singleton has cons" true (find_cons singleton_def.CE.fd_body)
 
-(** Module exercising C_unit, C_bool true, C_bool false, C_char 'A' *)
 let const_misc_module : fstar_module =
-  { m_name = ["Test"; "ConstMisc"]
-  ; m_deps = []
-  ; m_body =
+  { m_name = ["Test"; "ConstMisc"]; m_deps = []; m_body =
       [ MI_let (NonRec,
-          [ { ld_name = "get_unit"
-            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "unit"))))
-            ; ld_add_unit = true
-            ; ld_body = E_const C_unit
-            }
-          ; { ld_name = "get_true"
-            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool"))))
-            ; ld_add_unit = true
-            ; ld_body = E_const (C_bool true)
-            }
-          ; { ld_name = "get_false"
-            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool"))))
-            ; ld_add_unit = true
-            ; ld_body = E_const (C_bool false)
-            }
-          ; { ld_name = "get_char"
-            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "int"))))
-            ; ld_add_unit = true
-            ; ld_body = E_const (C_char 'A')
-            }
-          ])
-      ]
-  }
+          [ { ld_name = "get_unit"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "unit")))); ld_add_unit = true; ld_body = E_const C_unit }
+          ; { ld_name = "get_true"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool")))); ld_add_unit = true; ld_body = E_const (C_bool true) }
+          ; { ld_name = "get_false"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool")))); ld_add_unit = true; ld_body = E_const (C_bool false) }
+          ; { ld_name = "get_char"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = true; ld_body = E_const (C_char 'A') }
+          ]) ] }
+
+let test_const_misc () =
+  let cerl = translate_module const_misc_module in
+  Alcotest.(check int) "four defs" 4 (List.length cerl.CE.mod_defs);
+  let body_of n = match (List.nth cerl.CE.mod_defs n).CE.fd_body with CE.E_fun (_, inner) -> inner | other -> other in
+  (match body_of 0 with CE.E_lit (Lit_atom "ok") -> () | _ -> Alcotest.fail "C_unit -> ok");
+  (match body_of 1 with CE.E_lit (Lit_atom "true") -> () | _ -> Alcotest.fail "C_bool true -> true");
+  (match body_of 2 with CE.E_lit (Lit_atom "false") -> () | _ -> Alcotest.fail "C_bool false -> false");
+  (match body_of 3 with CE.E_lit (Lit_integer "65") -> () | _ -> Alcotest.fail "C_char 'A' -> 65")
+
+let local_let_module : fstar_module =
+  { m_name = ["Test"; "LocalLet"]; m_deps = []; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "use_nonrec"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = true
+            ; ld_body = E_let ((NonRec, [{ ld_name = "x"; ld_tysc = None; ld_add_unit = false; ld_body = E_const (C_int "42") }]), E_var "x") } ])
+      ; MI_let (NonRec,
+          [ { ld_name = "use_rec"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+            ; ld_body = E_fun ([{ b_name = "n"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+                E_let ((Rec, [{ ld_name = "loop"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+                  ; ld_body = E_fun ([{ b_name = "m"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+                      E_if (E_app (E_name (["Prims"], "op_Equality"), [E_var "m"; E_const (C_int "0")]), E_const (C_int "0"),
+                        Some (E_app (E_name (["Test";"LocalLet"], "loop"), [E_app (E_name (["Prims"], "op_Subtraction"), [E_var "m"; E_const (C_int "1")])])))) }]),
+                  E_app (E_name (["Test";"LocalLet"], "loop"), [E_var "n"]))) } ]) ] }
+
+let rec find_local_let = function
+  | CE.E_let (names, rhs, body) -> Some (names, rhs, body)
+  | CE.E_fun (_, body) -> find_local_let body
+  | CE.E_letrec (_, body) -> find_local_let body
+  | CE.E_case (_, clauses) -> List.fold_left (fun acc cl -> match acc with Some _ -> acc | None -> find_local_let cl.CE.cl_body) None clauses
+  | _ -> None
+
+let rec find_local_letrec = function
+  | CE.E_letrec _ -> true | CE.E_fun (_, body) -> find_local_letrec body
+  | CE.E_let (_, _, body) -> find_local_letrec body | _ -> false
+
+let test_local_let () =
+  let cerl = translate_module local_let_module in
+  let nonrec_def = List.hd cerl.CE.mod_defs in
+  let rec_def = List.nth cerl.CE.mod_defs 1 in
+  (match find_local_let nonrec_def.CE.fd_body with
+   | Some ([_], _, _) -> () | _ -> Alcotest.fail "NonRec should produce CE.E_let");
+  Alcotest.(check bool) "Rec produces letrec" true (find_local_letrec rec_def.CE.fd_body)
+
+let app_edges_module : fstar_module =
+  let int_ty = Ty_named ([], (["Prims"], "int")) in
+  let bool_ty = Ty_named ([], (["Prims"], "bool")) in
+  { m_name = ["Test"; "AppEdges"]; m_deps = []; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "incr"; ld_tysc = Some ([], Ty_fun (int_ty, int_ty)); ld_add_unit = false
+            ; ld_body = E_app (E_name (["Prims"], "op_Addition"), [E_const (C_int "1")]) }
+          ; { ld_name = "over_neg"; ld_tysc = Some ([], Ty_fun (bool_ty, Ty_fun (int_ty, int_ty))); ld_add_unit = false
+            ; ld_body = E_fun ([{ b_name = "b"; b_ty = bool_ty }; { b_name = "x"; b_ty = int_ty }],
+                E_app (E_name (["Prims"], "op_Negation"), [E_var "b"; E_var "x"])) }
+          ; { ld_name = "apply_f"; ld_tysc = Some ([], Ty_fun (Ty_fun (int_ty, int_ty), Ty_fun (int_ty, int_ty))); ld_add_unit = false
+            ; ld_body = E_fun ([{ b_name = "f"; b_ty = Ty_fun (int_ty, int_ty) }; { b_name = "x"; b_ty = int_ty }],
+                E_app (E_var "f", [E_var "x"])) }
+          ]) ] }
+
+let rec is_fun_wrapping_call = function CE.E_fun (_, body) -> is_fun_wrapping_call body | CE.E_call _ -> true | _ -> false
+let rec is_apply_wrapping_call = function CE.E_fun (_, body) -> is_apply_wrapping_call body | CE.E_apply (CE.E_call _, _) -> true | _ -> false
+let rec has_var_apply = function CE.E_apply (CE.E_var _, _) -> true | CE.E_fun (_, body) -> has_var_apply body | _ -> false
+
+let test_app_edges () =
+  let cerl = translate_module app_edges_module in
+  Alcotest.(check bool) "partial -> fun(call)" true (is_fun_wrapping_call (List.nth cerl.CE.mod_defs 0).CE.fd_body);
+  Alcotest.(check bool) "over -> apply(call)" true (is_apply_wrapping_call (List.nth cerl.CE.mod_defs 1).CE.fd_body);
+  Alcotest.(check bool) "var callee -> apply" true (has_var_apply (List.nth cerl.CE.mod_defs 2).CE.fd_body)
+
+let bare_builtin_module : fstar_module =
+  { m_name = ["Test"; "BareBuiltin"]; m_deps = []; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "get_add"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")),
+                Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int"))))))
+            ; ld_add_unit = true; ld_body = E_name (["Prims"], "op_Addition") } ]) ] }
+
+let test_bare_builtin_eta () =
+  let cerl = translate_module bare_builtin_module in
+  let def = List.hd cerl.CE.mod_defs in
+  match def.CE.fd_body with
+  | CE.E_fun ([_unit], CE.E_fun ([a; b], CE.E_call (
+      CE.E_lit (Lit_atom m), CE.E_lit (Lit_atom f), [CE.E_var a'; CE.E_var b']))) ->
+    check_string "mod" "erlang" m; check_string "fun" "+" f;
+    check_string "a" a a'; check_string "b" b b'
+  | _ -> Alcotest.fail "expected fun(_) -> fun(A,B) -> call erlang:+(A,B)"
+
+let color_module : fstar_module =
+  let cp = (["Test"; "Color"], "color") in let it = Ty_named ([], (["Prims"], "int")) in
+  { m_name = ["Test"; "Color"]; m_deps = []; m_body =
+      [ MI_type [("color", [], Some (TD_variant [("Red",[]); ("Green",[]); ("Blue",[]); ("Rgb",[it;it;it])]))]
+      ; MI_let (NonRec, [{ ld_name = "color_code"; ld_tysc = Some ([], Ty_fun (Ty_named ([], cp), Ty_fun (it, it))); ld_add_unit = false
+          ; ld_body = E_fun ([{ b_name = "c"; b_ty = Ty_named ([], cp) }; { b_name = "default"; b_ty = it }],
+              E_match (E_tuple [E_var "c"; E_var "default"],
+                [ (P_tuple [P_ctor ((["Test";"Color"], "Red"), []); P_wild], None, E_const (C_int "0"))
+                ; (P_tuple [P_ctor ((["Test";"Color"], "Green"), []); P_const (C_int "0")], None, E_const (C_int "1"))
+                ; (P_tuple [P_ctor ((["Test";"Color"], "Rgb"), [P_var "r"; P_wild; P_wild]); P_wild], None, E_var "r")
+                ; (P_tuple [P_wild; P_var "d"], None, E_var "d") ])) }])
+      ; MI_let (NonRec, [{ ld_name = "make_red"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], cp))); ld_add_unit = true
+          ; ld_body = E_ctor ((["Test";"Color"], "Red"), []) }])
+      ; MI_let (NonRec, [{ ld_name = "make_rgb"; ld_tysc = Some ([], Ty_fun (it, Ty_fun (it, Ty_fun (it, Ty_named ([], cp))))); ld_add_unit = false
+          ; ld_body = E_fun ([{ b_name = "r"; b_ty = it }; { b_name = "g"; b_ty = it }; { b_name = "b"; b_ty = it }],
+              E_ctor ((["Test";"Color"], "Rgb"), [E_var "r"; E_var "g"; E_var "b"])) }]) ] }
+
+let test_custom_adt () =
+  let cerl = translate_module color_module in
+  let code_def = List.hd cerl.CE.mod_defs in
+  let red_def = List.nth cerl.CE.mod_defs 1 in
+  let rgb_def = List.nth cerl.CE.mod_defs 2 in
+  (match find_case code_def.CE.fd_body with
+   | Some clauses ->
+     Alcotest.(check int) "four clauses" 4 (List.length clauses);
+     (match (List.hd clauses).CE.cl_pats with [CE.Pat_tuple (CE.Pat_lit (Lit_atom "Red") :: _)] -> () | _ -> Alcotest.fail "Red -> atom pat");
+     (* Rgb pattern is nested: {{'Rgb', R, _, _}, _} — the ctor becomes a tuple inside the outer tuple *)
+     (match (List.nth clauses 2).CE.cl_pats with
+      | [CE.Pat_tuple [CE.Pat_tuple (CE.Pat_lit (Lit_atom "Rgb") :: args); _]] ->
+        Alcotest.(check int) "Rgb 3 sub-pats" 3 (List.length args)
+      | _ -> Alcotest.fail "Rgb -> nested tuple pat")
+   | None -> Alcotest.fail "expected case");
+  let rec find_atom = function CE.E_lit (Lit_atom "Red") -> true | CE.E_fun (_, b) -> find_atom b | _ -> false in
+  Alcotest.(check bool) "Red -> atom" true (find_atom red_def.CE.fd_body);
+  let rec find_tup = function CE.E_tuple (CE.E_lit (Lit_atom "Rgb") :: a) -> List.length a = 3 | CE.E_fun (_, b) -> find_tup b | _ -> false in
+  Alcotest.(check bool) "Rgb -> tagged tuple" true (find_tup rgb_def.CE.fd_body)
+
+(* ── Suite ───────────────────────────────────────────────────── *)
+
+let () =
+  Alcotest.run "translate"
+    [ "basic",
+        [ Alcotest.test_case "const 42" `Quick test_const_42
+        ; Alcotest.test_case "add function" `Quick test_add
+        ; Alcotest.test_case "add emits call" `Quick test_add_emits_call
+        ; Alcotest.test_case "add module valid" `Quick test_add_erlc ]
+    ; "adt", [ Alcotest.test_case "option patterns" `Quick test_option_pattern ]
+    ; "recursion",
+        [ Alcotest.test_case "factorial structure" `Quick test_factorial_structure
+        ; Alcotest.test_case "factorial emits" `Quick test_factorial_emits_valid ]
+    ; "boolean",
+        [ Alcotest.test_case "short-circuit &&" `Quick test_bool_short_circuit_and
+        ; Alcotest.test_case "short-circuit ||" `Quick test_bool_short_circuit_or
+        ; Alcotest.test_case "|| bare reference" `Quick test_or_bare_ref ]
+    ; "control", [ Alcotest.test_case "if without else" `Quick test_if_no_else ]
+    ; "records", [ Alcotest.test_case "record construction and projection" `Quick test_record_construction ]
+    ; "coerce", [ Alcotest.test_case "coerce is identity" `Quick test_coerce_identity ]
+    ; "lists", [ Alcotest.test_case "list constructors and patterns" `Quick test_list_constructor ]
+    ; "constants", [ Alcotest.test_case "unit, bool, char" `Quick test_const_misc ]
+    ; "local_let", [ Alcotest.test_case "NonRec and Rec" `Quick test_local_let ]
+    ; "application", [ Alcotest.test_case "partial/over/var callee" `Quick test_app_edges ]
+    ; "builtins", [ Alcotest.test_case "bare builtin eta" `Quick test_bare_builtin_eta ]
+    ; "custom_adt", [ Alcotest.test_case "constructors and patterns" `Quick test_custom_adt ]
+    ]
 
 let test_const_misc () =
   let cerl = translate_module const_misc_module in
