@@ -457,6 +457,60 @@ let test_list_constructor () =
   in
   Alcotest.(check bool) "singleton has cons" true (find_cons singleton_def.CE.fd_body)
 
+(** Module exercising C_unit, C_bool true, C_bool false, C_char 'A' *)
+let const_misc_module : fstar_module =
+  { m_name = ["Test"; "ConstMisc"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "get_unit"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "unit"))))
+            ; ld_add_unit = true
+            ; ld_body = E_const C_unit
+            }
+          ; { ld_name = "get_true"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool"))))
+            ; ld_add_unit = true
+            ; ld_body = E_const (C_bool true)
+            }
+          ; { ld_name = "get_false"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool"))))
+            ; ld_add_unit = true
+            ; ld_body = E_const (C_bool false)
+            }
+          ; { ld_name = "get_char"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "int"))))
+            ; ld_add_unit = true
+            ; ld_body = E_const (C_char 'A')
+            }
+          ])
+      ]
+  }
+
+let test_const_misc () =
+  let cerl = translate_module const_misc_module in
+  Alcotest.(check int) "four defs" 4 (List.length cerl.CE.mod_defs);
+  let body_of n = match (List.nth cerl.CE.mod_defs n).CE.fd_body with
+    | CE.E_fun (_, inner) -> inner
+    | other -> other
+  in
+  (* C_unit → E_lit (Lit_atom "ok") *)
+  (match body_of 0 with
+   | CE.E_lit (Lit_atom "ok") -> ()
+   | _ -> Alcotest.fail "C_unit should translate to E_lit (Lit_atom \"ok\")");
+  (* C_bool true → E_lit (Lit_atom "true") *)
+  (match body_of 1 with
+   | CE.E_lit (Lit_atom "true") -> ()
+   | _ -> Alcotest.fail "C_bool true should translate to E_lit (Lit_atom \"true\")");
+  (* C_bool false → E_lit (Lit_atom "false") *)
+  (match body_of 2 with
+   | CE.E_lit (Lit_atom "false") -> ()
+   | _ -> Alcotest.fail "C_bool false should translate to E_lit (Lit_atom \"false\")");
+  (* C_char 'A' → E_lit (Lit_integer "65") *)
+  (match body_of 3 with
+   | CE.E_lit (Lit_integer "65") -> ()
+   | _ -> Alcotest.fail "C_char 'A' should translate to E_lit (Lit_integer \"65\")")
+
 (* ── Suite ───────────────────────────────────────────────────── *)
 
 let () =
@@ -486,4 +540,6 @@ let () =
         [ Alcotest.test_case "coerce is identity" `Quick test_coerce_identity ]
     ; "lists",
         [ Alcotest.test_case "list constructors and patterns" `Quick test_list_constructor ]
+    ; "constants",
+        [ Alcotest.test_case "unit, bool, char constants" `Quick test_const_misc ]
     ]
