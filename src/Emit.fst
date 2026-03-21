@@ -30,7 +30,7 @@ let escape_string (s : string) : string =
 let rec emit_literal (l : literal) : Tot string =
   match l with
   | Lit_atom s -> atom s
-  | Lit_integer n -> string_of_int n
+  | Lit_integer s -> s
   | Lit_string s -> "\"" ^ escape_string s ^ "\""
   | Lit_nil -> "[]"
 

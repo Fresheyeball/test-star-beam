@@ -1,4 +1,4 @@
-(** Quick-and-dirty generator: translates a hand-crafted F* AST module
+(** Generator: translates a hand-crafted F* AST module
     and writes the resulting Core Erlang to stdout.
     Used for manual verification with erlc. *)
 

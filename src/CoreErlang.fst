@@ -5,7 +5,7 @@ module CoreErlang
 
 type literal =
   | Lit_atom : string -> literal
-  | Lit_integer : int -> literal
+  | Lit_integer : string -> literal  (* string for arbitrary-precision BEAM integers *)
   | Lit_string : string -> literal
   | Lit_nil : literal
 

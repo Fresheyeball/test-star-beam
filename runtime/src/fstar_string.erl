@@ -1,30 +1,40 @@
 -module(fstar_string).
 -export([concat/2, split/2, substring/3, length/1, make/2,
-         list_of_string/1, string_of_list/1, lowercase/1, uppercase/1]).
+         list_of_string/1, string_of_list/1, lowercase/1, uppercase/1,
+         op_hat/2]).
 
-concat(A, B) when is_binary(A), is_binary(B) -> <<A/binary, B/binary>>;
-concat(A, B) when is_list(A), is_list(B) -> A ++ B;
-concat(A, B) ->
-    ABin = iolist_to_binary(A),
-    BBin = iolist_to_binary(B),
-    <<ABin/binary, BBin/binary>>.
+%% All strings are charlists (Erlang strings) for consistency with
+%% Core Erlang string literals and erlang:integer_to_list/1 output.
 
+%% F* String.concat: separator -> list string -> string (join with separator)
+-spec concat(string(), [string()]) -> string().
+concat(Sep, Strs) -> lists:flatten(lists:join(Sep, Strs)).
+
+%% Binary string append (F*'s ^ operator)
+-spec op_hat(string(), string()) -> string().
+op_hat(A, B) -> A ++ B.
+
+-spec split(string(), string()) -> [string()].
 split(Sep, Str) -> string:split(Str, Sep, all).
 
-substring(Str, Start, Len) when is_binary(Str) ->
-    binary:part(Str, Start, Len);
-substring(Str, Start, Len) when is_list(Str) ->
+-spec substring(string(), non_neg_integer(), non_neg_integer()) -> string().
+substring(Str, Start, Len) ->
     lists:sublist(Str, Start + 1, Len).
 
-length(Str) when is_binary(Str) -> byte_size(Str);
-length(Str) when is_list(Str) -> erlang:length(Str).
+-spec length(string()) -> non_neg_integer().
+length(Str) -> erlang:length(Str).
 
+-spec make(non_neg_integer(), char()) -> string().
 make(N, Char) -> lists:duplicate(N, Char).
 
-list_of_string(Str) when is_binary(Str) -> binary_to_list(Str);
-list_of_string(Str) when is_list(Str) -> Str.
+-spec list_of_string(string()) -> [char()].
+list_of_string(Str) -> Str.
 
+-spec string_of_list([char()]) -> string().
 string_of_list(L) -> L.
 
+-spec lowercase(string()) -> string().
 lowercase(Str) -> string:lowercase(Str).
+
+-spec uppercase(string()) -> string().
 uppercase(Str) -> string:uppercase(Str).

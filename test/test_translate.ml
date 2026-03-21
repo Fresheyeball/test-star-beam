@@ -12,9 +12,35 @@ let check_string = Alcotest.check Alcotest.string
 
 let emit m = Fstar_beam.Emit.emit_module m
 
+let contains haystack needle =
+  let nlen = String.length needle in
+  let hlen = String.length haystack in
+  if nlen > hlen then false
+  else
+    let rec find i =
+      if i > hlen - nlen then false
+      else if String.sub haystack i nlen = needle then true
+      else find (i + 1)
+    in find 0
+
+(** Recursively search for a case expression in the AST *)
+let rec has_case = function
+  | CE.E_case _ -> true
+  | CE.E_fun (_, body) -> has_case body
+  | CE.E_let (_, _, body) -> has_case body
+  | CE.E_letrec (_, body) -> has_case body
+  | CE.E_seq (_, body) -> has_case body
+  | _ -> false
+
+(** Extract clause patterns from a case expression *)
+let rec find_case_pats = function
+  | CE.E_case (_, clauses) -> Some (List.map (fun c -> c.CE.cl_pats) clauses)
+  | CE.E_fun (_, body) -> find_case_pats body
+  | CE.E_let (_, _, body) -> find_case_pats body
+  | _ -> None
+
 (* ── Test F* modules ─────────────────────────────────────────── *)
 
-(** Simple: module with a constant function returning 42 *)
 let const_42_module : fstar_module =
   { m_name = ["Test"; "Const"]
   ; m_deps = []
@@ -29,7 +55,6 @@ let const_42_module : fstar_module =
       ]
   }
 
-(** Arithmetic: add function *)
 let add_module : fstar_module =
   { m_name = ["Test"; "Add"]
   ; m_deps = []
@@ -50,7 +75,6 @@ let add_module : fstar_module =
       ]
   }
 
-(** Pattern matching with ADT *)
 let option_module : fstar_module =
   { m_name = ["Test"; "Option"]
   ; m_deps = []
@@ -81,7 +105,6 @@ let option_module : fstar_module =
       ]
   }
 
-(** Recursive function: factorial *)
 let factorial_module : fstar_module =
   { m_name = ["Test"; "Factorial"]
   ; m_deps = []
@@ -107,6 +130,90 @@ let factorial_module : fstar_module =
       ]
   }
 
+let bool_module : fstar_module =
+  { m_name = ["Test"; "Bool"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "both"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "bool")),
+                                    Ty_fun (Ty_named ([], (["Prims"], "bool")),
+                                      Ty_named ([], (["Prims"], "bool")))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "a"; b_ty = Ty_named ([], (["Prims"], "bool")) }
+                ; { b_name = "b"; b_ty = Ty_named ([], (["Prims"], "bool")) }
+                ],
+                E_app (E_name (["Prims"], "op_AmpAmp"), [E_var "a"; E_var "b"]))
+            }
+          ])
+      ]
+  }
+
+let if_no_else_module : fstar_module =
+  { m_name = ["Test"; "IfNoElse"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "maybe_print"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "bool")),
+                                    Ty_named ([], (["Prims"], "unit"))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "flag"; b_ty = Ty_named ([], (["Prims"], "bool")) } ],
+                E_if (E_var "flag",
+                  E_app (E_name (["FStar";"IO"], "print_string"), [E_const (C_string "yes")]),
+                  None))
+            }
+          ])
+      ]
+  }
+
+let record_module : fstar_module =
+  { m_name = ["Test"; "Record"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "make_point"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")),
+                                    Ty_fun (Ty_named ([], (["Prims"], "int")),
+                                      Ty_named ([], (["Test";"Record"], "point")))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }
+                ; { b_name = "y"; b_ty = Ty_named ([], (["Prims"], "int")) }
+                ],
+                E_record [("x", E_var "x"); ("y", E_var "y")])
+            }
+          ; { ld_name = "get_x"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Test";"Record"], "point")),
+                                    Ty_named ([], (["Prims"], "int"))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "p"; b_ty = Ty_named ([], (["Test";"Record"], "point")) } ],
+                E_proj (E_var "p", "x"))
+            }
+          ])
+      ]
+  }
+
+let coerce_module : fstar_module =
+  { m_name = ["Test"; "Coerce"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "id"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")),
+                                    Ty_named ([], (["Prims"], "int"))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) } ],
+                E_coerce (E_var "x"))
+            }
+          ])
+      ]
+  }
+
 (* ── Tests ───────────────────────────────────────────────────── *)
 
 let test_const_42 () =
@@ -123,7 +230,6 @@ let test_add () =
   let def = List.hd cerl.CE.mod_defs in
   check_string "fun name" "add" def.CE.fd_name.fn_name;
   Alcotest.(check int) "arity" 2 def.CE.fd_name.fn_arity;
-  (* The body should be a fun with 2 args *)
   match def.CE.fd_body with
   | CE.E_fun (args, _body) ->
     Alcotest.(check int) "fun args" 2 (List.length args)
@@ -132,36 +238,81 @@ let test_add () =
 let test_add_emits_call () =
   let cerl = translate_module add_module in
   let text = emit cerl in
-  Alcotest.(check bool) "contains erlang:+"
-    true (let rec find i =
-            if i > String.length text - 3 then false
-            else if String.sub text i 3 = "'+'" then true
-            else find (i + 1) in find 0)
+  Alcotest.(check bool) "contains erlang:+" true (contains text "'+'")
+
+let test_add_erlc () =
+  let cerl = translate_module add_module in
+  let text = emit cerl in
+  Alcotest.(check bool) "starts with module" true (String.sub text 0 6 = "module")
 
 let test_option_pattern () =
   let cerl = translate_module option_module in
   let def = List.hd cerl.CE.mod_defs in
   check_string "fun name" "get_or_default" def.CE.fd_name.fn_name;
-  (* Body should contain a case expression *)
-  let rec has_case = function
-    | CE.E_case _ -> true
-    | CE.E_fun (_, body) -> has_case body
-    | CE.E_let (_, _, body) -> has_case body
-    | _ -> false
-  in
-  Alcotest.(check bool) "has case" true (has_case def.CE.fd_body)
+  Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
+  (* Verify the case has correct pattern structure *)
+  match find_case_pats def.CE.fd_body with
+  | Some pats ->
+    Alcotest.(check int) "two clauses" 2 (List.length pats);
+    (* First clause should match {some, X} tuple pattern *)
+    begin match List.hd pats with
+    | [CE.Pat_tuple (CE.Pat_lit (Lit_atom tag) :: _)] ->
+      check_string "Some tag" "Some" tag
+    | _ -> Alcotest.fail "expected tuple pattern with atom tag for Some"
+    end
+  | None -> Alcotest.fail "expected case expression in body"
 
-let test_factorial_letrec () =
+let test_factorial_structure () =
   let cerl = translate_module factorial_module in
   check_string "module name" "test_factorial" cerl.CE.mod_name;
-  Alcotest.(check int) "one def" 1 (List.length cerl.CE.mod_defs)
+  Alcotest.(check int) "one def" 1 (List.length cerl.CE.mod_defs);
+  let def = List.hd cerl.CE.mod_defs in
+  (* Factorial body should contain case (from if-then-else desugaring) *)
+  Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
+  (* Verify the case has true/false clauses *)
+  match find_case_pats def.CE.fd_body with
+  | Some pats ->
+    Alcotest.(check int) "two clauses" 2 (List.length pats)
+  | None -> Alcotest.fail "expected case in factorial body"
 
 let test_factorial_emits_valid () =
   let cerl = translate_module factorial_module in
   let text = emit cerl in
-  Alcotest.(check bool) "non-empty output" true (String.length text > 0);
-  Alcotest.(check bool) "has module decl"
-    true (String.sub text 0 6 = "module")
+  Alcotest.(check bool) "has module decl" true (String.sub text 0 6 = "module");
+  Alcotest.(check bool) "contains fac" true (contains text "'fac'");
+  Alcotest.(check bool) "contains case" true (contains text "case");
+  Alcotest.(check bool) "contains multiply" true (contains text "'*'")
+
+let test_bool_short_circuit () =
+  let cerl = translate_module bool_module in
+  let def = List.hd cerl.CE.mod_defs in
+  (* && should produce a case expression, NOT a call to erlang:and *)
+  Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
+  let text = emit cerl in
+  Alcotest.(check bool) "no erlang:and call" false (contains text "'and'")
+
+let test_if_no_else () =
+  let cerl = translate_module if_no_else_module in
+  let def = List.hd cerl.CE.mod_defs in
+  Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
+  (* The false branch should produce 'ok' *)
+  let text = emit cerl in
+  Alcotest.(check bool) "contains ok default" true (contains text "'ok'")
+
+let test_record_construction () =
+  let cerl = translate_module record_module in
+  let text = emit cerl in
+  (* Record construction should call maps:from_list *)
+  Alcotest.(check bool) "maps:from_list" true (contains text "'maps'");
+  (* Projection should call maps:get *)
+  Alcotest.(check bool) "maps:get" true (contains text "'get'")
+
+let test_coerce_identity () =
+  let cerl = translate_module coerce_module in
+  let def = List.hd cerl.CE.mod_defs in
+  match def.CE.fd_body with
+  | CE.E_fun ([_], CE.E_var _) -> () (* coerce should be stripped *)
+  | _ -> Alcotest.fail "expected coerce to be identity (fun(X) -> X)"
 
 (* ── Suite ───────────────────────────────────────────────────── *)
 
@@ -171,11 +322,20 @@ let () =
         [ Alcotest.test_case "const 42" `Quick test_const_42
         ; Alcotest.test_case "add function" `Quick test_add
         ; Alcotest.test_case "add emits call" `Quick test_add_emits_call
+        ; Alcotest.test_case "add module valid" `Quick test_add_erlc
         ]
     ; "adt",
-        [ Alcotest.test_case "option pattern" `Quick test_option_pattern ]
+        [ Alcotest.test_case "option patterns" `Quick test_option_pattern ]
     ; "recursion",
-        [ Alcotest.test_case "factorial structure" `Quick test_factorial_letrec
+        [ Alcotest.test_case "factorial structure" `Quick test_factorial_structure
         ; Alcotest.test_case "factorial emits" `Quick test_factorial_emits_valid
         ]
+    ; "boolean",
+        [ Alcotest.test_case "short-circuit &&" `Quick test_bool_short_circuit ]
+    ; "control",
+        [ Alcotest.test_case "if without else" `Quick test_if_no_else ]
+    ; "records",
+        [ Alcotest.test_case "record construction and projection" `Quick test_record_construction ]
+    ; "coerce",
+        [ Alcotest.test_case "coerce is identity" `Quick test_coerce_identity ]
     ]

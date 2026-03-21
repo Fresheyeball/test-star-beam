@@ -1,6 +1,6 @@
 (** Tests for the Core Erlang emitter.
     Strategy: hand-build ASTs, emit, compare against golden strings.
-    If erlc is available, also compile to verify validity. *)
+    Tests that require erlc FAIL if erlc is available and rejects the output. *)
 
 open Fstar_beam.Core_erlang
 open Fstar_beam.Emit
@@ -9,16 +9,35 @@ open Fstar_beam.Emit
 
 let check_string = Alcotest.check Alcotest.string
 
+let erlc_available =
+  lazy (Sys.command "erlc -version 2>/dev/null" = 0)
+
 let try_erlc core_text =
   let tmp = Filename.temp_file "test_emit_" ".core" in
   let oc = open_out tmp in
   output_string oc core_text;
   close_out oc;
-  let rc = Sys.command (Printf.sprintf "erlc %s 2>/dev/null" (Filename.quote tmp)) in
+  let rc = Sys.command (Printf.sprintf "erlc -o %s %s 2>/dev/null"
+    (Filename.quote (Filename.dirname tmp)) (Filename.quote tmp)) in
   Sys.remove tmp;
   let beam = Filename.remove_extension tmp ^ ".beam" in
   (try Sys.remove beam with Sys_error _ -> ());
   rc = 0
+
+let assert_erlc_accepts msg core_text =
+  if Lazy.force erlc_available then
+    Alcotest.(check bool) msg true (try_erlc core_text)
+
+let contains haystack needle =
+  let nlen = String.length needle in
+  let hlen = String.length haystack in
+  if nlen > hlen then false
+  else
+    let rec find i =
+      if i > hlen - nlen then false
+      else if String.sub haystack i nlen = needle then true
+      else find (i + 1)
+    in find 0
 
 (* ── Test modules ────────────────────────────────────────────── *)
 
@@ -44,9 +63,9 @@ let factorial_module =
       [ { fd_name = { fn_name = "fac"; fn_arity = 1 }
         ; fd_body = E_fun (["N"],
             E_case (E_var "N",
-              [ { cl_pats = [Pat_lit (Lit_integer 0)]
+              [ { cl_pats = [Pat_lit (Lit_integer "0")]
                 ; cl_guard = true_guard
-                ; cl_body = E_lit (Lit_integer 1)
+                ; cl_body = E_lit (Lit_integer "1")
                 }
               ; { cl_pats = [Pat_var "N"]
                 ; cl_guard = true_guard
@@ -55,7 +74,7 @@ let factorial_module =
                       [ E_var "N"
                       ; E_apply (E_fname { fn_name = "fac"; fn_arity = 1 },
                           [E_call (E_lit (Lit_atom "erlang"), E_lit (Lit_atom "-"),
-                             [E_var "N"; E_lit (Lit_integer 1)])])
+                             [E_var "N"; E_lit (Lit_integer "1")])])
                       ])
                 }
               ]))
@@ -74,22 +93,98 @@ let id_module =
       ]
   }
 
-(* ── Tests ───────────────────────────────────────────────────── *)
+let letrec_module =
+  { mod_name = "letrec_test"
+  ; mod_exports = [{ fn_name = "go"; fn_arity = 1 }]
+  ; mod_attrs = []
+  ; mod_defs =
+      [ { fd_name = { fn_name = "go"; fn_arity = 1 }
+        ; fd_body = E_fun (["N"],
+            E_letrec (
+              [ { fd_name = { fn_name = "loop"; fn_arity = 1 }
+                ; fd_body = E_fun (["X"],
+                    E_case (E_var "X",
+                      [ { cl_pats = [Pat_lit (Lit_integer "0")]
+                        ; cl_guard = true_guard
+                        ; cl_body = E_lit (Lit_atom "done")
+                        }
+                      ; { cl_pats = [Pat_var "X"]
+                        ; cl_guard = true_guard
+                        ; cl_body = E_apply (E_fname { fn_name = "loop"; fn_arity = 1 },
+                            [E_call (E_lit (Lit_atom "erlang"), E_lit (Lit_atom "-"),
+                               [E_var "X"; E_lit (Lit_integer "1")])])
+                        }
+                      ]))
+                }
+              ],
+              E_apply (E_fname { fn_name = "loop"; fn_arity = 1 }, [E_var "N"])))
+        }
+      ]
+  }
+
+let seq_module =
+  { mod_name = "seq_test"
+  ; mod_exports = [{ fn_name = "main"; fn_arity = 0 }]
+  ; mod_attrs = []
+  ; mod_defs =
+      [ { fd_name = { fn_name = "main"; fn_arity = 0 }
+        ; fd_body = E_fun ([],
+            E_seq (
+              E_call (E_lit (Lit_atom "io"), E_lit (Lit_atom "put_chars"),
+                [E_lit (Lit_string "hello")]),
+              E_lit (Lit_atom "ok")))
+        }
+      ]
+  }
+
+let try_module =
+  { mod_name = "try_test"
+  ; mod_exports = [{ fn_name = "safe_div"; fn_arity = 2 }]
+  ; mod_attrs = []
+  ; mod_defs =
+      [ { fd_name = { fn_name = "safe_div"; fn_arity = 2 }
+        ; fd_body = E_fun (["A"; "B"],
+            E_try (
+              E_call (E_lit (Lit_atom "erlang"), E_lit (Lit_atom "div"),
+                [E_var "A"; E_var "B"]),
+              ["R"],
+              E_tuple [E_lit (Lit_atom "ok"); E_var "R"],
+              ["_Class"; "_Reason"; "_Stack"],
+              E_tuple [E_lit (Lit_atom "error"); E_lit (Lit_atom "division_by_zero")]))
+        }
+      ]
+  }
+
+(* ── Literal tests ───────────────────────────────────────────── *)
 
 let test_emit_atom () =
   check_string "atom" "'hello'" (emit_literal (Lit_atom "hello"))
 
+let test_emit_atom_with_quote () =
+  check_string "escaped quote" "'it\\'s'" (emit_literal (Lit_atom "it's"))
+
 let test_emit_integer () =
-  check_string "integer" "42" (emit_literal (Lit_integer 42))
+  check_string "integer" "42" (emit_literal (Lit_integer "42"))
+
+let test_emit_negative_integer () =
+  check_string "negative" "-7" (emit_literal (Lit_integer "-7"))
+
+let test_emit_big_integer () =
+  check_string "big int" "99999999999999999999" (emit_literal (Lit_integer "99999999999999999999"))
 
 let test_emit_string () =
   check_string "string" "\"hello\"" (emit_literal (Lit_string "hello"))
+
+let test_emit_string_escape () =
+  check_string "escape" "\"line1\\nline2\"" (emit_literal (Lit_string "line1\nline2"))
 
 let test_emit_nil () =
   check_string "nil" "[]" (emit_literal Lit_nil)
 
 let test_emit_fname () =
   check_string "fname" "'fac'/1" (fname_str { fn_name = "fac"; fn_arity = 1 })
+
+(* ── Pattern tests ───────────────────────────────────────────── *)
 
 let test_emit_pat_var () =
   check_string "pat var" "X" (emit_pat (Pat_var "X"))
@@ -102,39 +197,63 @@ let test_emit_pat_cons () =
   check_string "pat cons" "[H | T]"
     (emit_pat (Pat_cons (Pat_var "H", Pat_var "T")))
 
+let test_emit_pat_wildcard () =
+  check_string "pat wildcard" "_" (emit_pat Pat_wildcard)
+
+(* ── Expression tests ────────────────────────────────────────── *)
+
+let test_emit_seq () =
+  let text = emit_expr (E_seq (E_lit (Lit_atom "a"), E_lit (Lit_atom "b"))) in
+  Alcotest.(check bool) "contains do" true (contains text "do")
+
+let test_emit_primop () =
+  let text = emit_expr (E_primop ("match_fail", [E_lit (Lit_atom "badmatch")])) in
+  Alcotest.(check bool) "contains primop" true (contains text "primop")
+
+let test_emit_catch () =
+  let text = emit_expr (E_catch (E_lit (Lit_atom "ok"))) in
+  check_string "catch" "catch 'ok'" text
+
+(* ── Module tests ────────────────────────────────────────────── *)
+
 let test_emit_hello_module () =
   let text = emit_module hello_module in
-  Alcotest.(check bool) "contains module declaration"
-    true (String.length text > 0);
-  Alcotest.(check bool) "starts with module"
-    true (String.sub text 0 6 = "module");
-  Alcotest.(check bool) "contains hello"
-    true (let needle = "'hello'" in
-          let nlen = String.length needle in
-          let rec find i =
-            if i > String.length text - nlen then false
-            else if String.sub text i nlen = needle then true
-            else find (i + 1)
-          in find 0)
+  Alcotest.(check bool) "starts with module" true (String.sub text 0 6 = "module");
+  Alcotest.(check bool) "contains hello" true (contains text "'hello'");
+  Alcotest.(check bool) "ends with end" true (contains text "\nend\n")
 
 let test_emit_hello_erlc () =
   let text = emit_module hello_module in
-  if try_erlc text then
-    Alcotest.(check pass) "erlc accepts hello module" () ()
-  else
-    (* erlc might not be available in test env *)
-    Alcotest.(check pass) "erlc not available or rejected (non-fatal)" () ()
+  assert_erlc_accepts "erlc accepts hello module" text
 
 let test_emit_factorial_erlc () =
   let text = emit_module factorial_module in
-  if try_erlc text then
-    Alcotest.(check pass) "erlc accepts factorial module" () ()
-  else
-    Alcotest.(check pass) "erlc not available or rejected (non-fatal)" () ()
+  assert_erlc_accepts "erlc accepts factorial module" text
 
-let test_emit_id_roundtrip () =
+let test_emit_id_erlc () =
   let text = emit_module id_module in
-  Alcotest.(check bool) "id module emits non-empty" true (String.length text > 0)
+  assert_erlc_accepts "erlc accepts id module" text
+
+let test_emit_letrec_erlc () =
+  let text = emit_module letrec_module in
+  Alcotest.(check bool) "contains letrec" true (contains text "letrec");
+  assert_erlc_accepts "erlc accepts letrec module" text
+
+let test_emit_seq_erlc () =
+  let text = emit_module seq_module in
+  Alcotest.(check bool) "contains do" true (contains text "do");
+  assert_erlc_accepts "erlc accepts seq module" text
+
+let test_emit_try_erlc () =
+  let text = emit_module try_module in
+  Alcotest.(check bool) "contains try" true (contains text "try");
+  assert_erlc_accepts "erlc accepts try module" text
+
+let test_emit_empty_module () =
+  let m = { mod_name = "empty"; mod_exports = []; mod_attrs = []; mod_defs = [] } in
+  let text = emit_module m in
+  Alcotest.(check bool) "valid empty module" true (contains text "module 'empty' []");
+  assert_erlc_accepts "erlc accepts empty module" text
 
 (* ── Suite ───────────────────────────────────────────────────── *)
 
@@ -142,8 +261,12 @@ let () =
   Alcotest.run "emit"
     [ "literals",
         [ Alcotest.test_case "atom" `Quick test_emit_atom
+        ; Alcotest.test_case "atom with quote" `Quick test_emit_atom_with_quote
         ; Alcotest.test_case "integer" `Quick test_emit_integer
+        ; Alcotest.test_case "negative integer" `Quick test_emit_negative_integer
+        ; Alcotest.test_case "big integer" `Quick test_emit_big_integer
         ; Alcotest.test_case "string" `Quick test_emit_string
+        ; Alcotest.test_case "string escape" `Quick test_emit_string_escape
         ; Alcotest.test_case "nil" `Quick test_emit_nil
         ]
     ; "fname",
@@ -152,11 +275,21 @@ let () =
         [ Alcotest.test_case "var" `Quick test_emit_pat_var
         ; Alcotest.test_case "tuple" `Quick test_emit_pat_tuple
         ; Alcotest.test_case "cons" `Quick test_emit_pat_cons
+        ; Alcotest.test_case "wildcard" `Quick test_emit_pat_wildcard
+        ]
+    ; "expressions",
+        [ Alcotest.test_case "seq" `Quick test_emit_seq
+        ; Alcotest.test_case "primop" `Quick test_emit_primop
+        ; Alcotest.test_case "catch" `Quick test_emit_catch
         ]
     ; "modules",
-        [ Alcotest.test_case "hello non-empty" `Quick test_emit_hello_module
-        ; Alcotest.test_case "hello erlc" `Slow test_emit_hello_erlc
-        ; Alcotest.test_case "factorial erlc" `Slow test_emit_factorial_erlc
-        ; Alcotest.test_case "id roundtrip" `Quick test_emit_id_roundtrip
+        [ Alcotest.test_case "hello structure" `Quick test_emit_hello_module
+        ; Alcotest.test_case "hello erlc" `Quick test_emit_hello_erlc
+        ; Alcotest.test_case "factorial erlc" `Quick test_emit_factorial_erlc
+        ; Alcotest.test_case "id erlc" `Quick test_emit_id_erlc
+        ; Alcotest.test_case "letrec erlc" `Quick test_emit_letrec_erlc
+        ; Alcotest.test_case "seq erlc" `Quick test_emit_seq_erlc
+        ; Alcotest.test_case "try erlc" `Quick test_emit_try_erlc
+        ; Alcotest.test_case "empty module" `Quick test_emit_empty_module
         ]
     ]

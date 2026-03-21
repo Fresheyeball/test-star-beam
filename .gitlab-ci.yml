@@ -4,6 +4,11 @@
 # DO NOT EDIT MANUALLY - regenerate with the command above
 # =============================================================================
 
+apps:coverage:
+  needs: []
+  script:
+    - nix build .#apps.x86_64-linux.coverage.program --no-link --print-build-logs 2>/dev/null || nix build --no-link --print-build-logs "$(nix eval --raw --impure --expr 'builtins.head (builtins.attrNames (builtins.getContext (builtins.getFlake (toString ./.)).apps.x86_64-linux.coverage.program))')"
+  stage: build
 apps:default:
   needs:
     - packages:default

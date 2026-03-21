@@ -2,4 +2,4 @@
  (name main)
  (public_name fstar-beam)
  (package fstar_beam)
- (libraries fstar_beam cmdliner))
+ (libraries fstar_beam cmdliner unix))

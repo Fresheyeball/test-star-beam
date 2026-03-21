@@ -25,6 +25,7 @@
           buildInputs = with ocamlPackages; [
             cmdliner
             alcotest
+            bisect_ppx
           ];
 
           doCheck = true;
@@ -62,6 +63,28 @@
           '';
         };
 
+        coverageReport = pkgs.writeShellScriptBin "coverage" ''
+          set -euo pipefail
+          TOPLEVEL="$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
+          exec nix develop "$TOPLEVEL" --command bash -c '
+            set -euo pipefail
+            cd "'"$TOPLEVEL"'"
+            find _build -name "*.coverage" -delete 2>/dev/null || true
+            echo "Building with coverage instrumentation..."
+            dune clean
+            BISECT_ENABLE=yes dune runtest --instrument-with bisect_ppx --force
+            echo "Generating coverage report..."
+            bisect-ppx-report html \
+              --coverage-path=_build/default \
+              --source-path=. \
+              -o _coverage
+            bisect-ppx-report summary \
+              --coverage-path=_build/default
+            echo ""
+            echo "HTML report: _coverage/index.html"
+          '
+        '';
+
       in {
         packages = {
           default = wrappedBinary;
@@ -79,6 +102,10 @@
             type = "app";
             program = "${wrappedBinary}/bin/fstar-beam";
           };
+          coverage = {
+            type = "app";
+            program = "${coverageReport}/bin/coverage";
+          };
         } // (if gitlab-ci.apps ? ${system} then {
           inherit (gitlab-ci.apps.${system}) gitlab-ci;
         } else {});
@@ -91,6 +118,8 @@
             ocamlPackages.utop
             ocamlPackages.ocaml-lsp
             ocamlPackages.ocamlformat
+            ocamlPackages.bisect_ppx
+            ocamlPackages.ppxlib
           ];
         };
       });

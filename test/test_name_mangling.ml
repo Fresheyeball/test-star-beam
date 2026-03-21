@@ -17,6 +17,9 @@ let test_mangle_module_deep () =
   check_string "deep" "fstar_list_tot_base"
     (mangle_module ["FStar"; "List"; "Tot"; "Base"])
 
+let test_mangle_module_empty () =
+  check_string "empty" "unnamed" (mangle_module [])
+
 (* ── mangle_var ──────────────────────────────────────────────── *)
 
 let test_mangle_var_lowercase () =
@@ -31,11 +34,20 @@ let test_mangle_var_prime () =
 let test_mangle_var_underscore () =
   check_string "underscore prefix" "_x" (mangle_var "_x")
 
+let test_mangle_var_underscore_special () =
+  check_string "underscore with prime" "_x_prime" (mangle_var "_x'")
+
 let test_mangle_var_empty () =
   check_string "empty" "_" (mangle_var "")
 
 let test_mangle_var_multi_prime () =
   check_string "multi prime" "X_prime_prime" (mangle_var "x''")
+
+let test_mangle_var_special_chars () =
+  check_string "at sign" "X_" (mangle_var "x@")
+
+let test_mangle_var_hyphen () =
+  check_string "hyphen" "X_bar" (mangle_var "x-bar")
 
 (* ── mangle_ctor ─────────────────────────────────────────────── *)
 
@@ -86,14 +98,18 @@ let () =
         [ Alcotest.test_case "simple" `Quick test_mangle_module_simple
         ; Alcotest.test_case "path" `Quick test_mangle_module_path
         ; Alcotest.test_case "deep" `Quick test_mangle_module_deep
+        ; Alcotest.test_case "empty" `Quick test_mangle_module_empty
         ]
     ; "mangle_var",
         [ Alcotest.test_case "lowercase" `Quick test_mangle_var_lowercase
         ; Alcotest.test_case "already upper" `Quick test_mangle_var_already_upper
         ; Alcotest.test_case "prime" `Quick test_mangle_var_prime
         ; Alcotest.test_case "underscore" `Quick test_mangle_var_underscore
+        ; Alcotest.test_case "underscore special" `Quick test_mangle_var_underscore_special
         ; Alcotest.test_case "empty" `Quick test_mangle_var_empty
         ; Alcotest.test_case "multi prime" `Quick test_mangle_var_multi_prime
+        ; Alcotest.test_case "special chars" `Quick test_mangle_var_special_chars
+        ; Alcotest.test_case "hyphen" `Quick test_mangle_var_hyphen
         ]
     ; "mangle_ctor",
         [ Alcotest.test_case "Some" `Quick test_mangle_ctor_some

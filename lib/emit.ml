@@ -3,7 +3,15 @@
 
 open Core_erlang
 
-let atom s = "'" ^ s ^ "'"
+let escape_atom_char = function
+  | '\'' -> "\\'"
+  | '\\' -> "\\\\"
+  | c -> String.make 1 c
+
+let atom s =
+  let escaped = String.to_seq s |> Seq.map escape_atom_char
+                |> List.of_seq |> String.concat "" in
+  "'" ^ escaped ^ "'"
 
 let fname_str f = atom f.fn_name ^ "/" ^ string_of_int f.fn_arity
 
@@ -16,14 +24,22 @@ let escape_string s =
     | '\n' -> "\\n"
     | '\t' -> "\\t"
     | '\r' -> "\\r"
+    | c when Char.code c < 32 ->
+      Printf.sprintf "\\%03o" (Char.code c)
     | c -> String.make 1 c
   in
   String.to_seq s |> Seq.map escape_char
   |> List.of_seq |> String.concat ""
 
+(** Emit a value list: single value as-is, multiple in <...> *)
+let value_list vars =
+  match vars with
+  | [v] -> v
+  | vs -> "<" ^ join ", " vs ^ ">"
+
 let emit_literal = function
   | Lit_atom s -> atom s
-  | Lit_integer n -> string_of_int n
+  | Lit_integer s -> s
   | Lit_string s -> "\"" ^ escape_string s ^ "\""
   | Lit_nil -> "[]"
 
@@ -48,11 +64,7 @@ let rec emit_expr = function
   | E_fun (vars, body) ->
     "fun (" ^ join ", " vars ^ ") ->\n          " ^ emit_expr body
   | E_let (vars, arg, body) ->
-    let lhs = match vars with
-      | [v] -> v
-      | vs -> "<" ^ join ", " vs ^ ">"
-    in
-    "let " ^ lhs ^ " =\n            " ^ emit_expr arg
+    "let " ^ value_list vars ^ " =\n            " ^ emit_expr arg
     ^ "\n        in  " ^ emit_expr body
   | E_letrec (defs, body) ->
     "letrec " ^ join "\n               " (List.map emit_fundef defs)
@@ -72,8 +84,8 @@ let rec emit_expr = function
     ^ " (" ^ join ", " (List.map emit_expr args) ^ ")"
   | E_try (e, vars, body, evars, handler) ->
     "try " ^ emit_expr e
-    ^ " of <" ^ join ", " vars ^ "> -> " ^ emit_expr body
-    ^ "\n        catch <" ^ join ", " evars ^ "> -> " ^ emit_expr handler
+    ^ " of " ^ value_list vars ^ " -> " ^ emit_expr body
+    ^ "\n        catch " ^ value_list evars ^ " -> " ^ emit_expr handler
   | E_receive (clauses, timeout, action) ->
     "receive\n"
     ^ join "\n" (List.map (fun c -> "          " ^ emit_clause c) clauses)

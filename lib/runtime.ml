@@ -1,6 +1,10 @@
 (** F* stdlib → BEAM builtin mapping table.
     When the translator encounters a call to a known F* function,
-    it emits a Core Erlang remote call to the mapped Erlang module:function. *)
+    it emits a Core Erlang remote call to the mapped Erlang module:function.
+
+    Note: short-circuit boolean operators (&&, ||) are handled as special
+    cases in translate.ml, not via this table, because they require
+    case-expression desugaring rather than simple remote calls. *)
 
 type builtin = {
   erl_mod : string;
@@ -23,10 +27,8 @@ let builtin_map : ((string list * string) * builtin) list =
   ; (["Prims"], "op_LessThanOrEqual"),{ erl_mod = "erlang"; erl_fun = "=<"; arity = 2 }
   ; (["Prims"], "op_GreaterThan"),    { erl_mod = "erlang"; erl_fun = ">"; arity = 2 }
   ; (["Prims"], "op_GreaterThanOrEqual"), { erl_mod = "erlang"; erl_fun = ">="; arity = 2 }
-  (* Boolean *)
+  (* Boolean — only strict negation goes here; &&/|| are special-cased *)
   ; (["Prims"], "op_Negation"),       { erl_mod = "erlang"; erl_fun = "not"; arity = 1 }
-  ; (["Prims"], "op_AmpAmp"),         { erl_mod = "erlang"; erl_fun = "and"; arity = 2 }
-  ; (["Prims"], "op_BarBar"),         { erl_mod = "erlang"; erl_fun = "or"; arity = 2 }
   (* List operations *)
   ; (["FStar";"List";"Tot";"Base"], "map"),    { erl_mod = "lists"; erl_fun = "map"; arity = 2 }
   ; (["FStar";"List";"Tot";"Base"], "length"), { erl_mod = "erlang"; erl_fun = "length"; arity = 1 }
@@ -37,12 +39,12 @@ let builtin_map : ((string list * string) * builtin) list =
   (* IO *)
   ; (["FStar";"IO"], "print_string"),          { erl_mod = "io"; erl_fun = "put_chars"; arity = 1 }
   ; (["FStar";"IO"], "print_newline"),         { erl_mod = "fstar_io"; erl_fun = "print_newline"; arity = 1 }
-  (* String *)
-  ; (["FStar";"String"], "length"),            { erl_mod = "erlang"; erl_fun = "byte_size"; arity = 1 }
+  (* String — use charlist-consistent operations *)
+  ; (["FStar";"String"], "length"),            { erl_mod = "erlang"; erl_fun = "length"; arity = 1 }
   ; (["FStar";"String"], "concat"),            { erl_mod = "fstar_string"; erl_fun = "concat"; arity = 2 }
-  (* Pervasives *)
-  ; (["FStar";"Pervasives"], "fst"),           { erl_mod = "erlang"; erl_fun = "element"; arity = 2 }
-  ; (["FStar";"Pervasives"], "snd"),           { erl_mod = "erlang"; erl_fun = "element"; arity = 2 }
+  (* Pervasives — fst/snd go through runtime wrappers, not erlang:element *)
+  ; (["FStar";"Pervasives"], "fst"),           { erl_mod = "fstar_pervasives"; erl_fun = "fst"; arity = 1 }
+  ; (["FStar";"Pervasives"], "snd"),           { erl_mod = "fstar_pervasives"; erl_fun = "snd"; arity = 1 }
   ; (["Prims"], "failwith"),                   { erl_mod = "erlang"; erl_fun = "error"; arity = 1 }
   ; (["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_list"; arity = 1 }
   ]
@@ -69,3 +71,9 @@ let is_option_none = function
 let is_option_some = function
   | (["FStar";"Pervasives";"Native"], "Some") -> true
   | _ -> false
+
+(** Short-circuit boolean operators — handled specially in translator *)
+let is_short_circuit_op = function
+  | (["Prims"], "op_AmpAmp") -> Some true   (* true = and *)
+  | (["Prims"], "op_BarBar") -> Some false   (* false = or *)
+  | _ -> None

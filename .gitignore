@@ -1,5 +1,7 @@
 _build/
+_coverage/
 *.install
+*.coverage
 .merlin
 *.byte
 *.native

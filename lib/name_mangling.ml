@@ -14,20 +14,28 @@ let is_alnum_or_underscore = function
   | 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' -> true
   | _ -> false
 
-(** Module path to Erlang module name: ["FStar";"List";"Tot"] -> "fstar_list_tot" *)
-let mangle_module parts =
-  String.lowercase_ascii (String.concat "_" parts)
+let escape_char = function
+  | '\'' -> "_prime"
+  | c when is_alnum_or_underscore c -> String.make 1 c
+  | _ -> "_"
 
-(** F* variable to Core Erlang variable (must start uppercase) *)
+(** Module path to Erlang module name: ["FStar";"List";"Tot"] -> "fstar_list_tot" *)
+let mangle_module = function
+  | [] -> "unnamed"
+  | parts -> String.lowercase_ascii (String.concat "_" parts)
+
+(** F* variable to Core Erlang variable (must start uppercase or _) *)
 let mangle_var = function
   | "" -> "_"
-  | s when s.[0] = '_' -> s
-  | s ->
-    let escape_char = function
-      | '\'' -> "_prime"
-      | c when is_alnum_or_underscore c -> String.make 1 c
-      | _ -> "_"
+  | s when s.[0] = '_' ->
+    (* Still escape special chars in the tail *)
+    let head = String.make 1 '_' in
+    let tail =
+      chars_of_string s |> List.tl
+      |> List.map escape_char |> String.concat ""
     in
+    head ^ tail
+  | s ->
     let head = String.make 1 (Char.uppercase_ascii s.[0]) in
     let tail =
       chars_of_string s |> List.tl

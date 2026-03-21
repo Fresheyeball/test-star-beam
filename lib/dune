@@ -1,3 +1,4 @@
 (library
  (name fstar_beam)
- (public_name fstar_beam))
+ (public_name fstar_beam)
+ (instrumentation (backend bisect_ppx)))

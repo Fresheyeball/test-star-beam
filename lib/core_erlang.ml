@@ -3,7 +3,7 @@
 
 type literal =
   | Lit_atom of string
-  | Lit_integer of int
+  | Lit_integer of string  (* string to support arbitrary-precision BEAM integers *)
   | Lit_string of string
   | Lit_nil
 
