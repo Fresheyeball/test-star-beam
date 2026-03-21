@@ -399,6 +399,64 @@ let test_coerce_identity () =
   | CE.E_fun ([_], CE.E_var _) -> () (* coerce should be stripped *)
   | _ -> Alcotest.fail "expected coerce to be identity (fun(X) -> X)"
 
+(** Module that constructs and pattern-matches on lists *)
+let list_module : fstar_module =
+  { m_name = ["Test"; "Lists"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "head_or_zero"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "list")),
+                                    Ty_named ([], (["Prims"], "int"))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "xs"; b_ty = Ty_named ([], (["Prims"], "list")) } ],
+                E_match (E_var "xs",
+                  [ (P_ctor ((["Prims"], "Cons"), [P_var "h"; P_wild]), None, E_var "h")
+                  ; (P_ctor ((["Prims"], "Nil"), []), None, E_const (C_int "0"))
+                  ]))
+            }
+          ])
+      ; MI_let (NonRec,
+          [ { ld_name = "singleton"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")),
+                                    Ty_named ([], (["Prims"], "list"))))
+            ; ld_add_unit = false
+            ; ld_body = E_fun (
+                [ { b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) } ],
+                E_ctor ((["Prims"], "Cons"),
+                  [E_var "x"; E_ctor ((["Prims"], "Nil"), [])]))
+            }
+          ])
+      ]
+  }
+
+let test_list_constructor () =
+  let cerl = translate_module list_module in
+  Alcotest.(check int) "two defs" 2 (List.length cerl.CE.mod_defs);
+  let head_def = List.hd cerl.CE.mod_defs in
+  let singleton_def = List.nth cerl.CE.mod_defs 1 in
+  (* head_or_zero should have a case with Cons pattern = [H | _] *)
+  (match find_case head_def.CE.fd_body with
+   | Some [cons_cl; nil_cl] ->
+     (* Cons pattern should be Pat_cons *)
+     (match cons_cl.CE.cl_pats with
+      | [CE.Pat_cons (CE.Pat_var _, CE.Pat_wildcard)] -> ()
+      | _ -> Alcotest.fail "Cons pattern should be [H | _]");
+     (* Nil pattern should be Lit_nil *)
+     (match nil_cl.CE.cl_pats with
+      | [CE.Pat_lit Lit_nil] -> ()
+      | _ -> Alcotest.fail "Nil pattern should be []")
+   | _ -> Alcotest.fail "expected case with two clauses");
+  (* singleton should construct [X | []] via E_cons *)
+  let rec find_cons = function
+    | CE.E_cons _ -> true
+    | CE.E_fun (_, body) -> find_cons body
+    | CE.E_let (_, _, body) -> find_cons body
+    | _ -> false
+  in
+  Alcotest.(check bool) "singleton has cons" true (find_cons singleton_def.CE.fd_body)
+
 (* ── Suite ───────────────────────────────────────────────────── *)
 
 let () =
@@ -426,4 +484,6 @@ let () =
         [ Alcotest.test_case "record construction and projection" `Quick test_record_construction ]
     ; "coerce",
         [ Alcotest.test_case "coerce is identity" `Quick test_coerce_identity ]
+    ; "lists",
+        [ Alcotest.test_case "list constructors and patterns" `Quick test_list_constructor ]
     ]
