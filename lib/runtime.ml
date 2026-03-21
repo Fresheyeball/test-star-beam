@@ -12,8 +12,13 @@ type builtin = {
   arity : int;
 }
 
-(** Lookup table keyed by (F* module path, function name) *)
-let builtin_map : ((string list * string) * builtin) list =
+module PathMap = Map.Make(struct
+  type t = string list * string
+  let compare = compare
+end)
+
+let builtin_map : builtin PathMap.t =
+  List.fold_left (fun m (k, v) -> PathMap.add k v m) PathMap.empty
   [ (* Arithmetic *)
     (["Prims"], "op_Addition"),       { erl_mod = "erlang"; erl_fun = "+"; arity = 2 }
   ; (["Prims"], "op_Subtraction"),    { erl_mod = "erlang"; erl_fun = "-"; arity = 2 }
@@ -50,7 +55,7 @@ let builtin_map : ((string list * string) * builtin) list =
   ]
 
 let lookup (path : string list * string) : builtin option =
-  List.assoc_opt path builtin_map
+  PathMap.find_opt path builtin_map
 
 (** Special paths that get native BEAM representation *)
 

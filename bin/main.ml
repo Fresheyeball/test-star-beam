@@ -14,9 +14,9 @@ let write_file path contents =
   with
   | Sys_error msg -> Error (Printf.sprintf "Cannot write %s: %s" path msg)
 
-(* ── Commands ────────────────────────────────────────────────── *)
-
-let compile input output_path =
+(** Load an .ast file, translate to Core Erlang, and emit as text.
+    Returns the emitted .core text or prints an error and returns a cmdliner error. *)
+let with_compiled input f =
   match (try Ok (Fstar_beam.Ingest.load_ast input) with e -> Error (Printexc.to_string e)) with
   | Error msg ->
     Printf.eprintf "Error loading %s: %s\n" input msg;
@@ -24,36 +24,28 @@ let compile input output_path =
   | Ok m ->
     let cerl = Fstar_beam.Translate.translate_module m in
     let text = Fstar_beam.Emit.emit_module cerl in
+    f text
+
+(* ── Commands ────────────────────────────────────────────────── *)
+
+let compile input output_path =
+  with_compiled input (fun text ->
     let out = match output_path with
       | Some p -> p
       | None -> Filename.remove_extension input ^ ".core"
     in
-    begin match write_file out text with
+    match write_file out text with
     | Ok () -> Printf.printf "Wrote %s\n" out; `Ok ()
-    | Error msg -> Printf.eprintf "%s\n" msg; `Error (false, "write failed")
-    end
+    | Error msg -> Printf.eprintf "%s\n" msg; `Error (false, "write failed"))
 
 let emit input =
-  match (try Ok (Fstar_beam.Ingest.load_ast input) with e -> Error (Printexc.to_string e)) with
-  | Error msg ->
-    Printf.eprintf "Error loading %s: %s\n" input msg;
-    `Error (false, "failed to load AST")
-  | Ok m ->
-    let cerl = Fstar_beam.Translate.translate_module m in
-    let text = Fstar_beam.Emit.emit_module cerl in
-    print_string text;
-    `Ok ()
+  with_compiled input (fun text ->
+    print_string text; `Ok ())
 
 let check input =
-  match (try Ok (Fstar_beam.Ingest.load_ast input) with e -> Error (Printexc.to_string e)) with
-  | Error msg ->
-    Printf.eprintf "Error loading %s: %s\n" input msg;
-    `Error (false, "failed to load AST")
-  | Ok m ->
-    let cerl = Fstar_beam.Translate.translate_module m in
-    let text = Fstar_beam.Emit.emit_module cerl in
+  with_compiled input (fun text ->
     let tmp = Filename.temp_file "fstar_beam_" ".core" in
-    begin match write_file tmp text with
+    match write_file tmp text with
     | Error msg -> Printf.eprintf "%s\n" msg; `Error (false, "write failed")
     | Ok () ->
       let rc = Sys.command (Printf.sprintf "erlc -o %s %s"
@@ -62,13 +54,11 @@ let check input =
       Sys.remove tmp;
       (try Sys.remove beam with Sys_error _ -> ());
       if rc = 0 then begin
-        Printf.printf "OK: %s compiles successfully\n" input;
-        `Ok ()
+        Printf.printf "OK: %s compiles successfully\n" input; `Ok ()
       end else begin
         Printf.eprintf "FAIL: erlc rejected output for %s\n" input;
         `Error (false, "erlc compilation failed")
-      end
-    end
+      end)
 
 let build input output_dir =
   if not (Sys.file_exists input) then begin
@@ -78,37 +68,27 @@ let build input output_dir =
     let base = Filename.remove_extension (Filename.basename input) in
     let ast_file = Filename.concat output_dir (base ^ ".ast") in
     (try Unix.mkdir output_dir 0o755 with Unix.Unix_error _ -> ());
-    (* Step 1: extract F* to .ast *)
     let rc = Sys.command
       (Printf.sprintf "fstar.exe --codegen Extension --odir %s %s"
          (Filename.quote output_dir) (Filename.quote input)) in
     if rc <> 0 then begin
       Printf.eprintf "F* extraction failed for %s\n" input;
       `Error (false, "fstar extraction failed")
-    end else begin
-      match (try Ok (Fstar_beam.Ingest.load_ast ast_file) with e -> Error (Printexc.to_string e)) with
-      | Error msg ->
-        Printf.eprintf "Error loading %s: %s\n" ast_file msg;
-        `Error (false, "failed to load AST")
-      | Ok m ->
-        let cerl = Fstar_beam.Translate.translate_module m in
-        let text = Fstar_beam.Emit.emit_module cerl in
+    end else
+      with_compiled ast_file (fun text ->
         let core_file = Filename.concat output_dir (base ^ ".core") in
-        begin match write_file core_file text with
+        match write_file core_file text with
         | Error msg -> Printf.eprintf "%s\n" msg; `Error (false, "write failed")
         | Ok () ->
           let rc = Sys.command
             (Printf.sprintf "erlc -o %s %s"
                (Filename.quote output_dir) (Filename.quote core_file)) in
           if rc = 0 then begin
-            Printf.printf "Built %s.beam\n" base;
-            `Ok ()
+            Printf.printf "Built %s.beam\n" base; `Ok ()
           end else begin
             Printf.eprintf "erlc failed for %s\n" core_file;
             `Error (false, "erlc compilation failed")
-          end
-        end
-    end
+          end)
   end
 
 (* ── Cmdliner setup ──────────────────────────────────────────── *)
