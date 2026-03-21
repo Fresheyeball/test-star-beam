@@ -4,9 +4,13 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    gitlab-ci = {
+      url = "gitlab:platonic/gitlab-ci.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, gitlab-ci }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
@@ -70,10 +74,14 @@
           runtime = erlangRuntime;
         };
 
-        apps.default = {
-          type = "app";
-          program = "${wrappedBinary}/bin/fstar-beam";
-        };
+        apps = {
+          default = {
+            type = "app";
+            program = "${wrappedBinary}/bin/fstar-beam";
+          };
+        } // (if gitlab-ci.apps ? ${system} then {
+          inherit (gitlab-ci.apps.${system}) gitlab-ci;
+        } else {});
 
         devShells.default = pkgs.mkShell {
           inputsFrom = [ fstar-beam ];
