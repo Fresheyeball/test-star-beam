@@ -13,7 +13,6 @@ let write_file path contents =
     Ok ()
   with
   | Sys_error msg -> Error (Printf.sprintf "Cannot write %s: %s" path msg)
-  | exn -> Error (Printf.sprintf "Cannot write %s: %s" path (Printexc.to_string exn))
 
 (* ── Commands ────────────────────────────────────────────────── *)
 

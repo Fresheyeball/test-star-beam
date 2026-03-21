@@ -32,12 +32,18 @@ let rec has_case = function
   | CE.E_seq (_, body) -> has_case body
   | _ -> false
 
-(** Extract clause patterns from a case expression *)
-let rec find_case_pats = function
-  | CE.E_case (_, clauses) -> Some (List.map (fun c -> c.CE.cl_pats) clauses)
-  | CE.E_fun (_, body) -> find_case_pats body
-  | CE.E_let (_, _, body) -> find_case_pats body
+(** Extract clauses from the first case expression found *)
+let rec find_case = function
+  | CE.E_case (_, clauses) -> Some clauses
+  | CE.E_fun (_, body) -> find_case body
+  | CE.E_let (_, _, body) -> find_case body
+  | CE.E_letrec (_, body) -> find_case body
   | _ -> None
+
+let find_case_pats expr =
+  match find_case expr with
+  | Some clauses -> Some (List.map (fun c -> c.CE.cl_pats) clauses)
+  | None -> None
 
 (* ── Test F* modules ─────────────────────────────────────────── *)
 
@@ -286,12 +292,19 @@ let test_factorial_emits_valid () =
 let test_bool_short_circuit_and () =
   let cerl = translate_module bool_module in
   let def = List.hd cerl.CE.mod_defs in
-  (* && should produce a case expression, NOT a call to erlang:and *)
   Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
-  let text = emit cerl in
-  Alcotest.(check bool) "no erlang:and call" false (contains text "'and'");
-  (* The true branch should evaluate B, the false branch should return 'false' *)
-  Alcotest.(check bool) "contains 'false' literal" true (contains text "'false'")
+  (* Inspect AST: true branch should evaluate B (a variable), false branch should be 'false' *)
+  match find_case def.CE.fd_body with
+  | Some [true_cl; false_cl] ->
+    (* true clause body should be a variable (the second arg, B) *)
+    (match true_cl.CE.cl_body with
+     | CE.E_var _ -> ()
+     | _ -> Alcotest.fail "&& true branch should evaluate second arg (variable)");
+    (* false clause body should be the atom 'false' *)
+    (match false_cl.CE.cl_body with
+     | CE.E_lit (Lit_atom "false") -> ()
+     | _ -> Alcotest.fail "&& false branch should return 'false'")
+  | _ -> Alcotest.fail "expected case with exactly two clauses"
 
 let or_module : fstar_module =
   { m_name = ["Test"; "Or"]
@@ -317,10 +330,16 @@ let test_bool_short_circuit_or () =
   let cerl = translate_module or_module in
   let def = List.hd cerl.CE.mod_defs in
   Alcotest.(check bool) "has case" true (has_case def.CE.fd_body);
-  let text = emit cerl in
-  Alcotest.(check bool) "no erlang:or call" false (contains text "'or'");
-  (* The true branch should return 'true', the false branch should evaluate B *)
-  Alcotest.(check bool) "contains 'true' literal" true (contains text "'true'")
+  (* Inspect AST: true branch should be 'true', false branch should evaluate B (variable) *)
+  match find_case def.CE.fd_body with
+  | Some [true_cl; false_cl] ->
+    (match true_cl.CE.cl_body with
+     | CE.E_lit (Lit_atom "true") -> ()
+     | _ -> Alcotest.fail "|| true branch should return 'true'");
+    (match false_cl.CE.cl_body with
+     | CE.E_var _ -> ()
+     | _ -> Alcotest.fail "|| false branch should evaluate second arg (variable)")
+  | _ -> Alcotest.fail "expected case with exactly two clauses"
 
 (** Test || as a bare reference (not applied) — should eta-expand with correct semantics *)
 let or_ref_module : fstar_module =
@@ -342,13 +361,20 @@ let or_ref_module : fstar_module =
 
 let test_or_bare_ref () =
   let cerl = translate_module or_ref_module in
-  let _def = List.hd cerl.CE.mod_defs in
+  let def = List.hd cerl.CE.mod_defs in
   (* Should be fun(_unit) -> fun(A, B) -> case A of 'true' -> 'true'; 'false' -> B end *)
-  let text = emit cerl in
-  Alcotest.(check bool) "no erlang:or" false (contains text "'or'");
-  Alcotest.(check bool) "has case" true (contains text "case");
-  (* The || bare ref should return 'true' in the true branch, not the second arg *)
-  Alcotest.(check bool) "true branch returns true" true (contains text "'true'")
+  (* Inspect AST: dig through the fun wrappers to find the case *)
+  match find_case def.CE.fd_body with
+  | Some [true_cl; false_cl] ->
+    (* || bare ref: true branch must be atom 'true', not a variable *)
+    (match true_cl.CE.cl_body with
+     | CE.E_lit (Lit_atom "true") -> ()
+     | _ -> Alcotest.fail "|| bare ref true branch should return 'true'");
+    (* false branch must be a variable (the B param) *)
+    (match false_cl.CE.cl_body with
+     | CE.E_var _ -> ()
+     | _ -> Alcotest.fail "|| bare ref false branch should be a variable")
+  | _ -> Alcotest.fail "expected case with exactly two clauses in || bare ref"
 
 let test_if_no_else () =
   let cerl = translate_module if_no_else_module in

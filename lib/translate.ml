@@ -122,6 +122,19 @@ and translate_name env ((mod_path, name) as path) =
              List.map (fun v -> CE.E_var v) vars))
     end
 
+(** Build a short-circuit case expression.
+    is_and=true  : case scrut of 'true' -> eval_branch; 'false' -> 'false' end
+    is_and=false : case scrut of 'true' -> 'true'; 'false' -> eval_branch end *)
+and make_short_circuit_case is_and scrut eval_branch =
+  let true_body  = if is_and then eval_branch else CE.E_lit (Lit_atom "true") in
+  let false_body = if is_and then CE.E_lit (Lit_atom "false") else eval_branch in
+  CE.E_case (scrut,
+    [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
+           cl_guard = true_guard; cl_body = true_body }
+    ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
+           cl_guard = true_guard; cl_body = false_body }
+    ])
+
 (** Eta-expand a short-circuit operator when referenced without application *)
 and translate_short_circuit_ref env path =
   let is_and = match Runtime.is_short_circuit_op path with
@@ -129,22 +142,7 @@ and translate_short_circuit_ref env path =
   in
   let (va, env') = fresh_var env "A" in
   let (vb, _env'') = fresh_var env' "B" in
-  if is_and then
-    CE.E_fun ([va; vb],
-      CE.E_case (CE.E_var va,
-        [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
-               cl_guard = true_guard; cl_body = CE.E_var vb }
-        ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
-               cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "false") }
-        ]))
-  else
-    CE.E_fun ([va; vb],
-      CE.E_case (CE.E_var va,
-        [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
-               cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "true") }
-        ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
-               cl_guard = true_guard; cl_body = CE.E_var vb }
-        ]))
+  CE.E_fun ([va; vb], make_short_circuit_case is_and (CE.E_var va) (CE.E_var vb))
 
 (** Let binding — non-recursive becomes E_let, recursive becomes E_letrec *)
 and translate_let env (flavor, defs) body =
@@ -249,42 +247,12 @@ and translate_short_circuit env is_and args =
   | [a; b] ->
     let a' = translate_expr env a in
     let b' = translate_expr env b in
-    if is_and then
-      CE.E_case (a',
-        [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
-               cl_guard = true_guard; cl_body = b' }
-        ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
-               cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "false") }
-        ])
-    else
-      CE.E_case (a',
-        [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
-               cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "true") }
-        ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
-               cl_guard = true_guard; cl_body = b' }
-        ])
+    make_short_circuit_case is_and a' b'
   | [a] ->
-    (* Partial application of &&/|| — return a closure *)
     let a' = translate_expr env a in
     let (vb, _env') = fresh_var env "B" in
-    if is_and then
-      CE.E_fun ([vb],
-        CE.E_case (a',
-          [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
-                 cl_guard = true_guard; cl_body = CE.E_var vb }
-          ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
-                 cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "false") }
-          ]))
-    else
-      CE.E_fun ([vb],
-        CE.E_case (a',
-          [ CE.{ cl_pats = [Pat_lit (Lit_atom "true")];
-                 cl_guard = true_guard; cl_body = CE.E_lit (Lit_atom "true") }
-          ; CE.{ cl_pats = [Pat_lit (Lit_atom "false")];
-                 cl_guard = true_guard; cl_body = CE.E_var vb }
-          ]))
+    CE.E_fun ([vb], make_short_circuit_case is_and a' (CE.E_var vb))
   | _ ->
-    (* Shouldn't happen — && and || are binary *)
     failwith "short-circuit operator applied to wrong number of arguments"
 
 (** Lambda — collapse nested lambdas into single multi-arg fun *)
