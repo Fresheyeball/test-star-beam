@@ -279,6 +279,32 @@ let test_emit_empty_module () =
   Alcotest.(check bool) "valid empty module" true (contains text "module 'empty' []");
   assert_erlc_accepts "erlc accepts empty module" text
 
+let test_emit_string_special_escapes () =
+  check_string "tab" "\"a\\tb\"" (emit_literal (Lit_string "a\tb"));
+  check_string "cr" "\"a\\rb\"" (emit_literal (Lit_string "a\rb"));
+  check_string "backslash" "\"a\\\\b\"" (emit_literal (Lit_string "a\\b"));
+  check_string "quote" "\"a\\\"b\"" (emit_literal (Lit_string "a\"b"));
+  check_string "control" "\"a\\001b\"" (emit_literal (Lit_string "a\001b"))
+
+let test_emit_atom_backslash () =
+  check_string "backslash in atom" "'a\\\\b'" (emit_literal (Lit_atom "a\\b"))
+
+let test_emit_multi_pat_clause () =
+  let text = emit_expr
+    (E_case (E_tuple [E_var "X"; E_var "Y"],
+       [{ cl_pats = [Pat_var "A"; Pat_var "B"]; cl_guard = true_guard; cl_body = E_var "A" }])) in
+  Alcotest.(check bool) "has angle bracket pats" true (contains text "<A, B>")
+
+let test_emit_receive () =
+  let text = emit_expr
+    (E_receive (
+       [{ cl_pats = [Pat_var "Msg"]; cl_guard = true_guard; cl_body = E_var "Msg" }],
+       E_lit (Lit_integer "5000"),
+       E_lit (Lit_atom "timeout"))) in
+  Alcotest.(check bool) "has receive" true (contains text "receive");
+  Alcotest.(check bool) "has after" true (contains text "after");
+  Alcotest.(check bool) "has timeout" true (contains text "5000")
+
 let test_emit_constants_and_attrs () =
   check_string "const tuple" "{1, 'a'}"
     (emit_constant (Const_tuple [Const_lit (Lit_integer "1"); Const_lit (Lit_atom "a")]));
@@ -318,6 +344,10 @@ let () =
         ; Alcotest.test_case "try single var" `Quick test_emit_try_single_var
         ; Alcotest.test_case "let single var" `Quick test_emit_let_single_var
         ; Alcotest.test_case "let multi var" `Quick test_emit_let_multi_var
+        ; Alcotest.test_case "multi-pattern clause" `Quick test_emit_multi_pat_clause
+        ; Alcotest.test_case "receive" `Quick test_emit_receive
+        ; Alcotest.test_case "string special escapes" `Quick test_emit_string_special_escapes
+        ; Alcotest.test_case "atom backslash" `Quick test_emit_atom_backslash
         ]
     ; "modules",
         [ Alcotest.test_case "hello structure" `Quick test_emit_hello_module

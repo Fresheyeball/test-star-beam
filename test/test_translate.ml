@@ -588,6 +588,107 @@ let test_custom_adt () =
   let rec find_tup = function CE.E_tuple (CE.E_lit (Lit_atom "Rgb") :: a) -> List.length a = 3 | CE.E_fun (_, b) -> find_tup b | _ -> false in
   Alcotest.(check bool) "Rgb -> tagged tuple" true (find_tup rgb_def.CE.fd_body)
 
+let test_seq () =
+  let m : fstar_module = { m_name = ["Test";"Seq"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "go"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "unit")))); ld_add_unit = true
+      ; ld_body = E_seq (E_app (E_name (["FStar";"IO"], "print_string"), [E_const (C_string "a")]), E_const C_unit) }]) ] } in
+  let cerl = translate_module m in
+  let rec has_seq = function CE.E_seq _ -> true | CE.E_fun (_, b) -> has_seq b | _ -> false in
+  Alcotest.(check bool) "has E_seq" true (has_seq (List.hd cerl.CE.mod_defs).CE.fd_body)
+
+let test_option_native () =
+  let m : fstar_module = { m_name = ["Test";"Opt"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "wrap"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "option")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_ctor ((["FStar";"Pervasives";"Native"], "Some"), [E_var "x"])) }])
+    ; MI_let (NonRec, [{ ld_name = "none_val"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "option")))); ld_add_unit = true
+      ; ld_body = E_ctor ((["FStar";"Pervasives";"Native"], "None"), []) }])
+    ; MI_let (NonRec, [{ ld_name = "unwrap"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "option")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "o"; b_ty = Ty_named ([], (["Prims"], "option")) }],
+          E_match (E_var "o",
+            [ (P_ctor ((["FStar";"Pervasives";"Native"], "Some"), [P_var "x"]), None, E_var "x")
+            ; (P_ctor ((["FStar";"Pervasives";"Native"], "None"), []), None, E_const (C_int "0"))
+            ])) }]) ] } in
+  let cerl = translate_module m in
+  let text = emit cerl in
+  Alcotest.(check bool) "has some" true (contains text "'some'");
+  Alcotest.(check bool) "has none" true (contains text "'none'")
+
+let test_list_native () =
+  let m : fstar_module = { m_name = ["Test";"LN"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "mk"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "list")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_ctor ((["FStar";"Pervasives";"Native"], "Cons"),
+            [E_var "x"; E_ctor ((["FStar";"Pervasives";"Native"], "Nil"), [])])) }]) ] } in
+  let cerl = translate_module m in
+  let text = emit cerl in
+  (* Should produce [X | []] — same as Prims.Cons/Nil *)
+  Alcotest.(check bool) "has cons" true (contains text "[");
+  Alcotest.(check bool) "has nil" true (contains text "[]")
+
+let test_remote_call () =
+  let m : fstar_module = { m_name = ["Test";"Remote"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "call_other"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_app (E_name (["Other";"Module"], "foo"), [E_var "x"])) }]) ] } in
+  let cerl = translate_module m in
+  let text = emit cerl in
+  Alcotest.(check bool) "remote module" true (contains text "'other_module'");
+  Alcotest.(check bool) "remote fun" true (contains text "'foo'")
+
+let test_const_patterns () =
+  let m : fstar_module = { m_name = ["Test";"ConstPat"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "classify"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "string")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_match (E_var "x",
+            [ (P_const (C_bool true), None, E_const (C_string "yes"))
+            ; (P_const C_unit, None, E_const (C_string "unit"))
+            ; (P_const (C_string "hello"), None, E_const (C_string "greeting"))
+            ; (P_const (C_char 'Z'), None, E_const (C_string "z"))
+            ; (P_wild, None, E_const (C_string "other"))
+            ])) }]) ] } in
+  let cerl = translate_module m in
+  match find_case (List.hd cerl.CE.mod_defs).CE.fd_body with
+  | Some clauses ->
+    Alcotest.(check int) "five clauses" 5 (List.length clauses);
+    (match (List.hd clauses).CE.cl_pats with [CE.Pat_lit (Lit_atom "true")] -> () | _ -> Alcotest.fail "bool pat");
+    (match (List.nth clauses 1).CE.cl_pats with [CE.Pat_lit (Lit_atom "ok")] -> () | _ -> Alcotest.fail "unit pat");
+    (match (List.nth clauses 2).CE.cl_pats with [CE.Pat_lit (Lit_string "hello")] -> () | _ -> Alcotest.fail "string pat");
+    (match (List.nth clauses 3).CE.cl_pats with [CE.Pat_lit (Lit_integer "90")] -> () | _ -> Alcotest.fail "char pat")
+  | None -> Alcotest.fail "expected case"
+
+let test_match_guard () =
+  let m : fstar_module = { m_name = ["Test";"Guard"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "guarded"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_match (E_var "x",
+            [ (P_var "n", Some (E_app (E_name (["Prims"], "op_GreaterThan"), [E_var "n"; E_const (C_int "0")])), E_var "n")
+            ; (P_wild, None, E_const (C_int "0"))
+            ])) }]) ] } in
+  let cerl = translate_module m in
+  match find_case (List.hd cerl.CE.mod_defs).CE.fd_body with
+  | Some clauses ->
+    (match (List.hd clauses).CE.cl_guard with
+     | CE.E_lit (Lit_atom "true") -> Alcotest.fail "guard should not be trivial 'true'"
+     | _ -> ())
+  | None -> Alcotest.fail "expected case"
+
+let test_record_pattern () =
+  let m : fstar_module = { m_name = ["Test";"RecPat"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "match_rec"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "r"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_match (E_var "r",
+            [ (P_record [("x", P_var "v")], None, E_var "v")
+            ; (P_wild, None, E_const (C_int "0"))
+            ])) }]) ] } in
+  let cerl = translate_module m in
+  match find_case (List.hd cerl.CE.mod_defs).CE.fd_body with
+  | Some clauses ->
+    (match (List.hd clauses).CE.cl_pats with
+     | [CE.Pat_wildcard] -> ()
+     | _ -> Alcotest.fail "P_record should produce Pat_wildcard fallback")
+  | None -> Alcotest.fail "expected case"
+
 (* ── Suite ───────────────────────────────────────────────────── *)
 
 let () =
@@ -614,6 +715,13 @@ let () =
     ; "application", [ Alcotest.test_case "partial/over/var callee" `Quick test_app_edges ]
     ; "builtins", [ Alcotest.test_case "bare builtin eta" `Quick test_bare_builtin_eta ]
     ; "custom_adt", [ Alcotest.test_case "constructors and patterns" `Quick test_custom_adt ]
+    ; "seq", [ Alcotest.test_case "E_seq translation" `Quick test_seq ]
+    ; "option_native", [ Alcotest.test_case "Some/None ctors and patterns" `Quick test_option_native ]
+    ; "list_native", [ Alcotest.test_case "FStar.Pervasives.Native list ctors" `Quick test_list_native ]
+    ; "remote_call", [ Alcotest.test_case "cross-module function call" `Quick test_remote_call ]
+    ; "const_patterns", [ Alcotest.test_case "constant patterns" `Quick test_const_patterns ]
+    ; "match_guard", [ Alcotest.test_case "match with guard" `Quick test_match_guard ]
+    ; "record_pattern", [ Alcotest.test_case "P_record wildcard fallback" `Quick test_record_pattern ]
     ]
 
 let test_const_misc () =
