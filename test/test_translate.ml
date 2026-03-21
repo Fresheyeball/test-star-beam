@@ -689,6 +689,129 @@ let test_record_pattern () =
      | _ -> Alcotest.fail "P_record should produce Pat_wildcard fallback")
   | None -> Alcotest.fail "expected case"
 
+(* Covers L165,180-181: local letrec where def has no type annotation → count_lambdas *)
+let test_letrec_no_tysc () =
+  let m : fstar_module = { m_name = ["Test";"NoTyscRec"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "go"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "n"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_let ((Rec, [{ ld_name = "loop"; ld_tysc = None; ld_add_unit = false
+            ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+                E_if (E_app (E_name (["Prims"], "op_Equality"), [E_var "x"; E_const (C_int "0")]),
+                  E_const (C_int "0"),
+                  Some (E_app (E_name (["Test";"NoTyscRec"], "loop"),
+                    [E_app (E_name (["Prims"], "op_Subtraction"), [E_var "x"; E_const (C_int "1")])])))) }]),
+            E_app (E_name (["Test";"NoTyscRec"], "loop"), [E_var "n"]))) }]) ] } in
+  let cerl = translate_module m in
+  let def = List.hd cerl.CE.mod_defs in
+  (* The letrec def should have arity 1 (inferred from count_lambdas) *)
+  Alcotest.(check bool) "has letrec" true (find_local_letrec def.CE.fd_body)
+
+(* Covers L46: register_ctors with TD_record — no variant, should not crash *)
+let test_type_record_body () =
+  let m : fstar_module = { m_name = ["Test";"Rec"]; m_deps = []; m_body =
+    [ MI_type [("point", [], Some (TD_record [("x", Ty_named ([], (["Prims"], "int"))); ("y", Ty_named ([], (["Prims"], "int")))]))]
+    ; MI_let (NonRec, [{ ld_name = "origin"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Test";"Rec"], "point")))); ld_add_unit = true
+      ; ld_body = E_record [("x", E_const (C_int "0")); ("y", E_const (C_int "0"))] }]) ] } in
+  let cerl = translate_module m in
+  Alcotest.(check int) "one def" 1 (List.length cerl.CE.mod_defs)
+
+(* Covers L60: register_fun_arity with tysc=None, L391: count_lambdas fallback, L398: non-fun body wrap *)
+let test_no_tysc () =
+  let m : fstar_module = { m_name = ["Test";"NoTy"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "val42"; ld_tysc = None; ld_add_unit = false
+      ; ld_body = E_const (C_int "42") }]) ] } in
+  let cerl = translate_module m in
+  let def = List.hd cerl.CE.mod_defs in
+  (* No type annotation + non-fun body → arity 0, wrapped in fun() *)
+  Alcotest.(check int) "arity 0" 0 def.CE.fd_name.fn_arity;
+  match def.CE.fd_body with
+  | CE.E_fun ([], _) -> ()
+  | _ -> Alcotest.fail "bare constant should be wrapped in fun()"
+
+(* Covers L107-111: translate_name for local non-builtin bare reference *)
+let test_bare_local_ref () =
+  let m : fstar_module = { m_name = ["Test";"BareLocal"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "f"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }], E_var "x") }])
+    ; MI_let (NonRec, [{ ld_name = "g"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")),
+        Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int"))))); ld_add_unit = true
+      ; ld_body = E_name (["Test";"BareLocal"], "f") }]) ] } in
+  let cerl = translate_module m in
+  let g_def = List.nth cerl.CE.mod_defs 1 in
+  (* Bare local ref should produce E_fname *)
+  let rec has_fname = function CE.E_fname _ -> true | CE.E_fun (_, b) -> has_fname b | _ -> false in
+  Alcotest.(check bool) "has fname" true (has_fname g_def.CE.fd_body)
+
+(* Covers L113-122: translate_name for remote non-builtin bare reference.
+   Uses a module where the remote function's arity is known (registered via
+   a prior call in the same module) to exercise the fresh_vars + E_fun path. *)
+let test_bare_remote_ref () =
+  let m : fstar_module = { m_name = ["Test";"BareRemote"]; m_deps = []; m_body =
+    [ (* First, a function that calls Other.Mod.foo so its arity gets inferred *)
+      MI_let (NonRec, [{ ld_name = "use_foo"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+        ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+            E_app (E_name (["Other";"Mod"], "foo"), [E_var "x"])) }])
+    ; MI_let (NonRec, [{ ld_name = "get_foo"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")),
+        Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int"))))); ld_add_unit = true
+      ; ld_body = E_name (["Other";"Mod"], "foo") }]) ] } in
+  let cerl = translate_module m in
+  let text = emit cerl in
+  (* Remote bare ref should eta-expand with E_fun wrapping E_call *)
+  Alcotest.(check bool) "has other_mod" true (contains text "'other_mod'");
+  Alcotest.(check bool) "has foo" true (contains text "'foo'")
+
+(* Covers L251-254: partial application of && *)
+let test_partial_and () =
+  let m : fstar_module = { m_name = ["Test";"PartAnd"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "and_true"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "bool")), Ty_named ([], (["Prims"], "bool")))); ld_add_unit = false
+      ; ld_body = E_app (E_name (["Prims"], "op_AmpAmp"), [E_const (C_bool true)]) }]) ] } in
+  let cerl = translate_module m in
+  let def = List.hd cerl.CE.mod_defs in
+  (* Partial && with one arg should produce a closure *)
+  let rec has_fun_case = function CE.E_fun (_, CE.E_case _) -> true | CE.E_fun (_, b) -> has_fun_case b | _ -> false in
+  Alcotest.(check bool) "partial && -> closure" true (has_fun_case def.CE.fd_body)
+
+(* Covers L264: lambda collapse — nested E_fun flattened *)
+let test_nested_lambda () =
+  let m : fstar_module = { m_name = ["Test";"Nested"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "add"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")),
+        Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int"))))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+          E_fun ([{ b_name = "y"; b_ty = Ty_named ([], (["Prims"], "int")) }],
+            E_app (E_name (["Prims"], "op_Addition"), [E_var "x"; E_var "y"]))) }]) ] } in
+  let cerl = translate_module m in
+  let def = List.hd cerl.CE.mod_defs in
+  (* Nested fun(X) -> fun(Y) -> ... should collapse to fun(X, Y) -> ... *)
+  match def.CE.fd_body with
+  | CE.E_fun (args, CE.E_call _) -> Alcotest.(check int) "collapsed to 2 args" 2 (List.length args)
+  | _ -> Alcotest.fail "expected collapsed E_fun with 2 args"
+
+(* Covers L297: C_bool pattern — both true and false *)
+let test_bool_pattern () =
+  let m : fstar_module = { m_name = ["Test";"BoolPat"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "to_int"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "bool")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "b"; b_ty = Ty_named ([], (["Prims"], "bool")) }],
+          E_match (E_var "b",
+            [ (P_const (C_bool true), None, E_const (C_int "1"))
+            ; (P_const (C_bool false), None, E_const (C_int "0"))
+            ])) }]) ] } in
+  let cerl = translate_module m in
+  match find_case (List.hd cerl.CE.mod_defs).CE.fd_body with
+  | Some [t_cl; f_cl] ->
+    (match t_cl.CE.cl_pats with [CE.Pat_lit (Lit_atom "true")] -> () | _ -> Alcotest.fail "true pat");
+    (match f_cl.CE.cl_pats with [CE.Pat_lit (Lit_atom "false")] -> () | _ -> Alcotest.fail "false pat")
+  | _ -> Alcotest.fail "expected 2 clauses"
+
+(* Covers L422: MI_exn silently dropped *)
+let test_mi_exn () =
+  let m : fstar_module = { m_name = ["Test";"Exn"]; m_deps = []; m_body =
+    [ MI_exn ("MyError", [Ty_named ([], (["Prims"], "string"))])
+    ; MI_let (NonRec, [{ ld_name = "f"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "unit")))); ld_add_unit = true
+      ; ld_body = E_const C_unit }]) ] } in
+  let cerl = translate_module m in
+  (* MI_exn should be silently dropped, leaving only the let def *)
+  Alcotest.(check int) "one def (exn dropped)" 1 (List.length cerl.CE.mod_defs)
+
 (* ── Suite ───────────────────────────────────────────────────── *)
 
 let () =
@@ -722,6 +845,17 @@ let () =
     ; "const_patterns", [ Alcotest.test_case "constant patterns" `Quick test_const_patterns ]
     ; "match_guard", [ Alcotest.test_case "match with guard" `Quick test_match_guard ]
     ; "record_pattern", [ Alcotest.test_case "P_record wildcard fallback" `Quick test_record_pattern ]
+    ; "letrec_no_tysc", [ Alcotest.test_case "local letrec without type annotation" `Quick test_letrec_no_tysc ]
+    ; "edge_cases",
+        [ Alcotest.test_case "type with record body" `Quick test_type_record_body
+        ; Alcotest.test_case "def without type annotation" `Quick test_no_tysc
+        ; Alcotest.test_case "bare local function ref" `Quick test_bare_local_ref
+        ; Alcotest.test_case "bare remote function ref" `Quick test_bare_remote_ref
+        ; Alcotest.test_case "partial && application" `Quick test_partial_and
+        ; Alcotest.test_case "nested lambda collapse" `Quick test_nested_lambda
+        ; Alcotest.test_case "bool pattern" `Quick test_bool_pattern
+        ; Alcotest.test_case "MI_exn silently dropped" `Quick test_mi_exn
+        ]
     ]
 
 let test_const_misc () =

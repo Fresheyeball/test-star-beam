@@ -1,4 +1,5 @@
 (library
  (name fstar_beam)
  (public_name fstar_beam)
+ (ocamlopt_flags (:standard -w +a-4-40-41-42-44-45-48-58-66-67-70))
  (instrumentation (backend bisect_ppx)))

@@ -138,7 +138,8 @@ and make_short_circuit_case is_and scrut eval_branch =
 (** Eta-expand a short-circuit operator when referenced without application *)
 and translate_short_circuit_ref env path =
   let is_and = match Runtime.is_short_circuit_op path with
-    | Some b -> b | None -> true
+    | Some b -> b
+    | None -> assert false (* only called when is_short_circuit_op matched *)
   in
   let (va, env') = fresh_var env "A" in
   let (vb, _env'') = fresh_var env' "B" in
@@ -252,8 +253,7 @@ and translate_short_circuit env is_and args =
     let a' = translate_expr env a in
     let (vb, _env') = fresh_var env "B" in
     CE.E_fun ([vb], make_short_circuit_case is_and a' (CE.E_var vb))
-  | _ ->
-    failwith "short-circuit operator applied to wrong number of arguments"
+  | _ -> assert false (* &&/|| are binary operators *)
 
 (** Lambda — collapse nested lambdas into single multi-arg fun *)
 and translate_fun env binders body =
@@ -306,13 +306,13 @@ and translate_ctor_pat env path pats =
   else if Runtime.is_list_cons path then
     begin match pats' with
     | [h; t] -> CE.Pat_cons (h, t)
-    | _ -> CE.Pat_tuple (CE.Pat_lit (Lit_atom (snd path)) :: pats')
+    | _ -> assert false (* Cons always has exactly 2 args *)
     end
   else if Runtime.is_option_none path then CE.Pat_lit (Lit_atom "none")
   else if Runtime.is_option_some path then
     begin match pats' with
     | [x] -> CE.Pat_tuple [CE.Pat_lit (Lit_atom "some"); x]
-    | _ -> CE.Pat_tuple (CE.Pat_lit (Lit_atom "some") :: pats')
+    | _ -> assert false (* Some always has exactly 1 arg *)
     end
   else match pats' with
     | [] -> CE.Pat_lit (Lit_atom (Name_mangling.mangle_ctor path))
@@ -332,13 +332,13 @@ and translate_ctor env path args =
   else if Runtime.is_list_cons path then
     begin match args' with
     | [h; t] -> CE.E_cons (h, t)
-    | _ -> CE.E_tuple (CE.E_lit (Lit_atom (snd path)) :: args')
+    | _ -> assert false (* Cons always has exactly 2 args *)
     end
   else if Runtime.is_option_none path then CE.E_lit (Lit_atom "none")
   else if Runtime.is_option_some path then
     begin match args' with
     | [x] -> CE.E_tuple [CE.E_lit (Lit_atom "some"); x]
-    | _ -> CE.E_tuple (CE.E_lit (Lit_atom "some") :: args')
+    | _ -> assert false (* Some always has exactly 1 arg *)
     end
   else match args' with
     | [] -> CE.E_lit (Lit_atom (Name_mangling.mangle_ctor path))
@@ -395,8 +395,7 @@ let translate_top_let env (_flavor, defs) =
     (* Ensure top-level defs are funs with correct arity *)
     let body = match body with
       | CE.E_fun _ -> body
-      | _ when arity = 0 -> CE.E_fun ([], body)
-      | _ -> body
+      | _ -> CE.E_fun ([], body) (* wrap bare expressions as zero-arity funs *)
     in
     Some CE.{ fd_name = { fn_name = name; fn_arity = arity }; fd_body = body }
   ) defs
