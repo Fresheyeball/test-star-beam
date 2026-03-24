@@ -73,6 +73,7 @@ let builtin_map : builtin PathMap.t =
   ; (["Prims"], "failwith"),                   { erl_mod = "erlang"; erl_fun = "error"; arity = 1 }
   ; (["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_binary"; arity = 1 }
   ; (["Prims"], "int_of_string"),             { erl_mod = "erlang"; erl_fun = "binary_to_integer"; arity = 1 }
+  ; (["FStar";"String"], "strlen"),           { erl_mod = "erlang"; erl_fun = "byte_size"; arity = 1 }
   ]
 
 let lookup (path : string list * string) : builtin option =

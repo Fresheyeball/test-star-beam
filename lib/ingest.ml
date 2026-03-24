@@ -15,6 +15,7 @@ type token =
   | CONS (* :: *)
   | LPAREN | RPAREN | LBRACE | RBRACE | LBRACKET | RBRACKET
   | IDENT of string
+  | OP of string  (* infix operators: >, <, +, -, >=, <=, <>, *, / *)
   | STRING of string
   | INT of string
   | CHAR of char
@@ -103,6 +104,16 @@ let tokenize (input : string) : token list =
         pos := !pos + 2; ARROW
       | '-' when !pos + 1 < len && is_digit input.[!pos + 1] ->
         read_number ()
+      | '-' -> advance (); OP "-"
+      | '+' -> advance (); OP "+"
+      | '>' when !pos + 1 < len && input.[!pos + 1] = '=' ->
+        pos := !pos + 2; OP ">="
+      | '>' -> advance (); OP ">"
+      | '<' when !pos + 1 < len && input.[!pos + 1] = '=' ->
+        pos := !pos + 2; OP "<="
+      | '<' when !pos + 1 < len && input.[!pos + 1] = '>' ->
+        pos := !pos + 2; OP "<>"
+      | '<' -> advance (); OP "<"
       | ':' when !pos + 1 < len && input.[!pos + 1] = ':' ->
         pos := !pos + 2; CONS
       | '=' -> advance (); EQ
@@ -145,6 +156,7 @@ let token_to_string = function
   | LPAREN -> "(" | RPAREN -> ")" | LBRACE -> "{" | RBRACE -> "}"
   | LBRACKET -> "[" | RBRACKET -> "]"
   | IDENT s -> Printf.sprintf "IDENT(%s)" s
+  | OP s -> Printf.sprintf "OP(%s)" s
   | STRING s -> Printf.sprintf "STRING(%s)" s
   | INT s -> Printf.sprintf "INT(%s)" s
   | CHAR c -> Printf.sprintf "CHAR(%c)" c
@@ -206,10 +218,23 @@ let rec parse_ty_atom s : FA.ty =
   match peek s with
   | IDENT _ ->
     let (path, name) = parse_qualified s in
-    if path = [] then
-      FA.Ty_named ([], ([], name))
-    else
-      FA.Ty_named ([], (path, name))
+    let base =
+      if path = [] then FA.Ty_named ([], ([], name))
+      else FA.Ty_named ([], (path, name))
+    in
+    (* Handle postfix type application: 'a option, int list, etc. *)
+    let rec postfix ty =
+      match peek s with
+      | IDENT _ ->
+        let (path2, name2) = parse_qualified s in
+        let outer =
+          if path2 = [] then FA.Ty_named ([ty], ([], name2))
+          else FA.Ty_named ([ty], (path2, name2))
+        in
+        postfix outer
+      | _ -> ty
+    in
+    postfix base
   | LPAREN ->
     advance s;
     if peek s = RPAREN then (advance s; FA.Ty_named ([], (["Prims"], "unit")))
@@ -356,15 +381,44 @@ let rec parse_expr s : FA.expr =
   | _ -> parse_cons_expr s
 
 and parse_cons_expr s =
-  let e = parse_app_expr s in
+  let e = parse_infix_expr s in
+  (* Check for :: (cons) *)
+  if peek s = CONS then begin
+    advance s;
+    let rest = parse_cons_expr s in
+    FA.E_ctor ((["Prims"], "Cons"), [e; rest])
+  end
   (* Check for ; (sequence) *)
-  if peek s = SEMI && not (is_end_context s) then begin
+  else if peek s = SEMI && not (is_end_context s) then begin
     advance s;
     let e2 = parse_expr s in
     FA.E_seq (e, e2)
   end else e
 
 and is_end_context _s = false (* simplified *)
+
+and infix_op_of_token = function
+  | EQ -> Some (["Prims"], "op_Equality")
+  | OP ">" -> Some (["Prims"], "op_GreaterThan")
+  | OP "<" -> Some (["Prims"], "op_LessThan")
+  | OP ">=" -> Some (["Prims"], "op_GreaterThanOrEqual")
+  | OP "<=" -> Some (["Prims"], "op_LessThanOrEqual")
+  | OP "<>" -> Some (["Prims"], "op_disEquality")
+  | OP "+" -> Some (["Prims"], "op_Addition")
+  | OP "-" -> Some (["Prims"], "op_Subtraction")
+  | IDENT "mod" -> Some (["Prims"], "op_Modulus")
+  | IDENT "&&" -> Some (["Prims"], "op_AmpAmp")
+  | IDENT "||" -> Some (["Prims"], "op_BarBar")
+  | _ -> None
+
+and parse_infix_expr s =
+  let e = parse_app_expr s in
+  match infix_op_of_token (peek s) with
+  | Some op_path ->
+    advance s;
+    let e2 = parse_app_expr s in
+    FA.E_app (FA.E_name op_path, [e; e2])
+  | None -> e
 
 and parse_app_expr s =
   let f = parse_atom_expr s in
@@ -385,7 +439,7 @@ and is_arg_start s =
   match peek s with
   | MATCH | LET | FUN | IF | WITH | THEN | ELSE | PIPE | ARROW
   | RPAREN | RBRACKET | RBRACE | SEMI | CONS | IN | EOF
-  | TYPE | OPEN | AND | END -> false
+  | TYPE | OPEN | AND | END | OP _ | EQ -> false
   | _ -> true
 
 and parse_atom_expr s : FA.expr =
@@ -404,8 +458,15 @@ and parse_atom_expr s : FA.expr =
 
 and parse_name_expr s =
   let (path, name) = parse_qualified s in
-  if path = [] then FA.E_var name
-  else FA.E_name (path, name)
+  if path = [] then begin
+    (* Local name: variable or local constructor *)
+    if is_upper_ident name then FA.E_ctor (([], name), [])
+    else FA.E_var name
+  end else begin
+    (* Qualified: detect constructors (uppercase name with known paths) *)
+    if is_upper_ident name then FA.E_ctor ((path, name), [])
+    else FA.E_name (path, name)
+  end
 
 and parse_list_expr s =
   advance s; (* [ *)
@@ -446,10 +507,6 @@ and parse_paren_expr s =
   advance s; (* ( *)
   match peek s with
   | RPAREN -> advance s; FA.E_const FA.C_unit
-  | MATCH ->
-    (* parenthesized match *)
-    let e = parse_match s in
-    expect s RPAREN; e
   | _ ->
     let e = parse_expr s in
     if peek s = COMMA then begin
@@ -462,6 +519,11 @@ and parse_paren_expr s =
       let es = collect [e] in
       expect s RPAREN;
       FA.E_tuple es
+    end else if peek s = CONS then begin
+      advance s;
+      let rest = parse_expr s in
+      expect s RPAREN;
+      FA.E_ctor ((["Prims"], "Cons"), [e; rest])
     end else begin
       expect s RPAREN; e
     end
@@ -515,7 +577,7 @@ and parse_fun s =
 
 and parse_if s =
   advance s; (* if *)
-  let cond = parse_app_expr s in
+  let cond = parse_infix_expr s in
   expect s THEN;
   let then_e = parse_expr s in
   let else_e =
@@ -719,7 +781,11 @@ let collect_local_names (items : FA.module_item list) : string list =
 let rec resolve_locals (mod_name : string list) (locals : string list) (e : FA.expr) : FA.expr =
   let r = resolve_locals mod_name locals in
   match e with
+  (* Prims constants that F* extracts as qualified names *)
+  | FA.E_name ((["Prims"], "int_zero")) -> FA.E_const (FA.C_int "0")
+  | FA.E_name ((["Prims"], "int_one")) -> FA.E_const (FA.C_int "1")
   | FA.E_var name when List.mem name locals -> FA.E_name (mod_name, name)
+  | FA.E_app (FA.E_ctor (path, []), args) -> FA.E_ctor (path, List.map r args)
   | FA.E_app (f, args) -> FA.E_app (r f, List.map r args)
   | FA.E_fun (bs, body) -> FA.E_fun (bs, r body)
   | FA.E_let ((flav, defs), body) ->
