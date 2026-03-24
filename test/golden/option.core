@@ -13,8 +13,8 @@ module 'beam_option' ['get_or_zero'/1,
 
 'main'/1 =
     fun (_unit) ->
-          do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (apply 'get_or_zero'/1 ({'some', 99})))
-        do  call 'io':'put_chars' ("\n")
-        do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (apply 'get_or_zero'/1 ('none')))
-        call 'io':'put_chars' ("\n")
+          do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (apply 'get_or_zero'/1 ({'some', 99})))
+        do  call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
+        do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (apply 'get_or_zero'/1 ('none')))
+        call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
 end

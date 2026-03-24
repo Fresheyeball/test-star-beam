@@ -10,9 +10,9 @@ snd({_, B}) -> B.
 -spec failwith(term()) -> no_return().
 failwith(Msg) -> erlang:error({fstar_failwith, Msg}).
 
--spec string_of_int(integer()) -> string().
-string_of_int(N) -> integer_to_list(N).
+-spec string_of_int(integer()) -> binary().
+string_of_int(N) -> integer_to_binary(N).
 
--spec string_of_bool(boolean()) -> string().
-string_of_bool(true) -> "true";
-string_of_bool(false) -> "false".
+-spec string_of_bool(boolean()) -> binary().
+string_of_bool(true) -> <<"true">>;
+string_of_bool(false) -> <<"false">>.

@@ -6,15 +6,15 @@ module 'beam_adt' ['to_str'/1,
     fun (C) ->
           case C of
           'Red' when 'true' ->
-              "red"
+              call 'erlang':'list_to_binary' ("red")
           'Green' when 'true' ->
-              "green"
+              call 'erlang':'list_to_binary' ("green")
           'Blue' when 'true' ->
-              "blue"
+              call 'erlang':'list_to_binary' ("blue")
         end
 
 'main'/1 =
     fun (_unit) ->
           do  call 'io':'put_chars' (apply 'to_str'/1 ('Green'))
-        call 'io':'put_chars' ("\n")
+        call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
 end

@@ -44,14 +44,14 @@ let builtin_map : builtin PathMap.t =
   (* IO *)
   ; (["FStar";"IO"], "print_string"),          { erl_mod = "io"; erl_fun = "put_chars"; arity = 1 }
   ; (["FStar";"IO"], "print_newline"),         { erl_mod = "fstar_io"; erl_fun = "print_newline"; arity = 1 }
-  (* String — use charlist-consistent operations *)
-  ; (["FStar";"String"], "length"),            { erl_mod = "erlang"; erl_fun = "length"; arity = 1 }
+  (* String — use binary-consistent operations for Elixir interop *)
+  ; (["FStar";"String"], "length"),            { erl_mod = "erlang"; erl_fun = "byte_size"; arity = 1 }
   ; (["FStar";"String"], "concat"),            { erl_mod = "fstar_string"; erl_fun = "concat"; arity = 2 }
   (* Pervasives — fst/snd go through runtime wrappers, not erlang:element *)
   ; (["FStar";"Pervasives"], "fst"),           { erl_mod = "fstar_pervasives"; erl_fun = "fst"; arity = 1 }
   ; (["FStar";"Pervasives"], "snd"),           { erl_mod = "fstar_pervasives"; erl_fun = "snd"; arity = 1 }
   ; (["Prims"], "failwith"),                   { erl_mod = "erlang"; erl_fun = "error"; arity = 1 }
-  ; (["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_list"; arity = 1 }
+  ; (["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_binary"; arity = 1 }
   ]
 
 let lookup (path : string list * string) : builtin option =

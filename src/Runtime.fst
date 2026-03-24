@@ -44,11 +44,12 @@ let builtin_map : list (fstar_path & builtin) =
   ; ((["FStar";"IO"], "print_string"),          { erl_mod = "io"; erl_fun = "put_chars"; arity = 1 })
   ; ((["FStar";"IO"], "print_newline"),         { erl_mod = "fstar_io"; erl_fun = "print_newline"; arity = 1 })
   (* String *)
+  (* String — binary-native for Elixir interop *)
   ; ((["FStar";"String"], "length"),            { erl_mod = "erlang"; erl_fun = "byte_size"; arity = 1 })
   ; ((["FStar";"String"], "concat"),            { erl_mod = "fstar_string"; erl_fun = "concat"; arity = 2 })
   (* Pervasives *)
   ; ((["Prims"], "failwith"),                   { erl_mod = "erlang"; erl_fun = "error"; arity = 1 })
-  ; ((["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_list"; arity = 1 })
+  ; ((["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_binary"; arity = 1 })
   ]
 
 let lookup (path : fstar_path) : option builtin =

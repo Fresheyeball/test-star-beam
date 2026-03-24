@@ -10,11 +10,11 @@ module 'beam_boolean' ['main'/1]
               'false'
         end of
           'true' when 'true' ->
-              "true"
+              call 'erlang':'list_to_binary' ("true")
           'false' when 'true' ->
-              "false"
+              call 'erlang':'list_to_binary' ("false")
         end)
-        do  call 'io':'put_chars' ("\n")
+        do  call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
         do  call 'io':'put_chars' (case case 'false' of
           'true' when 'true' ->
               'true'
@@ -22,9 +22,9 @@ module 'beam_boolean' ['main'/1]
               'true'
         end of
           'true' when 'true' ->
-              "true"
+              call 'erlang':'list_to_binary' ("true")
           'false' when 'true' ->
-              "false"
+              call 'erlang':'list_to_binary' ("false")
         end)
-        call 'io':'put_chars' ("\n")
+        call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
 end

@@ -40,7 +40,10 @@ let translate_const (c : FstarAst.constant) : CoreErlang.expr =
   | C_unit -> E_lit (Lit_atom "ok")
   | C_bool b -> E_lit (Lit_atom (if b then "true" else "false"))
   | C_int s -> E_lit (Lit_integer (int_of_string s))
-  | C_string s -> E_lit (Lit_string s)
+  | C_string s ->
+    E_call (E_lit (Lit_atom "erlang"))
+           (E_lit (Lit_atom "list_to_binary"))
+           [E_lit (Lit_string s)]
   | C_char _ -> E_lit (Lit_integer 0) (* TODO: proper char translation *)
 
 (** Count nested lambdas to determine arity *)

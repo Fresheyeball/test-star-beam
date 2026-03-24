@@ -7,6 +7,6 @@ module 'beam_locallet' ['main'/1]
             10
         in  let Y =
             call 'erlang':'*' (X, 3)
-        in  do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (Y))
-        call 'io':'put_chars' ("\n")
+        in  do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (Y))
+        call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
 end

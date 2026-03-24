@@ -102,7 +102,8 @@ let translate_const = function
   | FA.C_unit   -> CE.E_lit (Lit_atom "ok")
   | FA.C_bool b -> CE.E_lit (Lit_atom (if b then "true" else "false"))
   | FA.C_int s  -> CE.E_lit (Lit_integer s)
-  | FA.C_string s -> CE.E_lit (Lit_string s)
+  | FA.C_string s ->
+    remote_call "erlang" "list_to_binary" [CE.E_lit (Lit_string s)]
   | FA.C_char c -> CE.E_lit (Lit_integer (string_of_int (Char.code c)))
 
 let rec translate_expr env = function

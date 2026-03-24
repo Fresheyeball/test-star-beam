@@ -3,38 +3,38 @@
          list_of_string/1, string_of_list/1, lowercase/1, uppercase/1,
          op_hat/2]).
 
-%% All strings are charlists (Erlang strings) for consistency with
-%% Core Erlang string literals and erlang:integer_to_list/1 output.
+%% All strings are binaries for Elixir interop.
+%% Core Erlang string literals are wrapped with list_to_binary at compile time.
 
 %% F* String.concat: separator -> list string -> string (join with separator)
--spec concat(string(), [string()]) -> string().
-concat(Sep, Strs) -> lists:flatten(lists:join(Sep, Strs)).
+-spec concat(binary(), [binary()]) -> binary().
+concat(Sep, Strs) -> iolist_to_binary(lists:join(Sep, Strs)).
 
 %% Binary string append (F*'s ^ operator)
--spec op_hat(string(), string()) -> string().
-op_hat(A, B) -> A ++ B.
+-spec op_hat(binary(), binary()) -> binary().
+op_hat(A, B) -> <<A/binary, B/binary>>.
 
--spec split(string(), string()) -> [string()].
-split(Sep, Str) -> string:split(Str, Sep, all).
+-spec split(binary(), binary()) -> [binary()].
+split(Sep, Str) -> binary:split(Str, Sep, [global]).
 
--spec substring(string(), non_neg_integer(), non_neg_integer()) -> string().
+-spec substring(binary(), non_neg_integer(), non_neg_integer()) -> binary().
 substring(Str, Start, Len) ->
-    lists:sublist(Str, Start + 1, Len).
+    binary:part(Str, Start, Len).
 
--spec length(string()) -> non_neg_integer().
-length(Str) -> erlang:length(Str).
+-spec length(binary()) -> non_neg_integer().
+length(Str) -> byte_size(Str).
 
--spec make(non_neg_integer(), char()) -> string().
-make(N, Char) -> lists:duplicate(N, Char).
+-spec make(non_neg_integer(), char()) -> binary().
+make(N, Char) -> binary:copy(<<Char/utf8>>, N).
 
--spec list_of_string(string()) -> [char()].
-list_of_string(Str) -> Str.
+-spec list_of_string(binary()) -> [char()].
+list_of_string(Str) -> unicode:characters_to_list(Str).
 
--spec string_of_list([char()]) -> string().
-string_of_list(L) -> L.
+-spec string_of_list([char()]) -> binary().
+string_of_list(L) -> unicode:characters_to_binary(L).
 
--spec lowercase(string()) -> string().
+-spec lowercase(binary()) -> binary().
 lowercase(Str) -> string:lowercase(Str).
 
--spec uppercase(string()) -> string().
+-spec uppercase(binary()) -> binary().
 uppercase(Str) -> string:uppercase(Str).

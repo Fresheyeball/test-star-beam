@@ -13,6 +13,6 @@ module 'beam_factorial' ['fac'/1,
 
 'main'/1 =
     fun (_unit) ->
-          do  call 'io':'put_chars' (call 'erlang':'integer_to_list' (apply 'fac'/1 (10)))
-        call 'io':'put_chars' ("\n")
+          do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (apply 'fac'/1 (10)))
+        call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
 end
