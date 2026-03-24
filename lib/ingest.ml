@@ -115,6 +115,10 @@ let tokenize (input : string) : token list =
         pos := !pos + 2; OP "<>"
       | '<' -> advance (); OP "<"
       | '/' -> advance (); OP "/"
+      | '&' when !pos + 1 < len && input.[!pos + 1] = '&' ->
+        pos := !pos + 2; OP "&&"
+      | '|' when !pos + 1 < len && input.[!pos + 1] = '|' ->
+        pos := !pos + 2; OP "||"
       | ':' when !pos + 1 < len && input.[!pos + 1] = ':' ->
         pos := !pos + 2; CONS
       | '=' -> advance (); EQ
@@ -413,18 +417,21 @@ and infix_op_of_token = function
   | OP "/" -> Some (["Prims"], "op_Division")
   | STAR -> Some (["Prims"], "op_Multiply")
   | IDENT "mod" -> Some (["Prims"], "op_Modulus")
-  | IDENT "&&" -> Some (["Prims"], "op_AmpAmp")
-  | IDENT "||" -> Some (["Prims"], "op_BarBar")
+  | OP "&&" -> Some (["Prims"], "op_AmpAmp")
+  | OP "||" -> Some (["Prims"], "op_BarBar")
   | _ -> None
 
 and parse_infix_expr s =
   let e = parse_app_expr s in
-  match infix_op_of_token (peek s) with
-  | Some op_path ->
-    advance s;
-    let e2 = parse_app_expr s in
-    FA.E_app (FA.E_name op_path, [e; e2])
-  | None -> e
+  let rec chain left =
+    match infix_op_of_token (peek s) with
+    | Some op_path ->
+      advance s;
+      let right = parse_app_expr s in
+      chain (FA.E_app (FA.E_name op_path, [left; right]))
+    | None -> left
+  in
+  chain e
 
 and parse_app_expr s =
   let f = parse_atom_expr s in
