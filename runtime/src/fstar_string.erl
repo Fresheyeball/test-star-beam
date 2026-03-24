@@ -1,7 +1,8 @@
 -module(fstar_string).
 -export([concat/2, split/2, substring/3, length/1, make/2,
          list_of_string/1, string_of_list/1, lowercase/1, uppercase/1,
-         op_hat/2]).
+         op_hat/2, index_of/2, starts_with/2, slice/3,
+         to_integer/1]).
 
 %% All strings are binaries for Elixir interop.
 %% Core Erlang string literals are wrapped with list_to_binary at compile time.
@@ -44,3 +45,40 @@ lowercase(Str) -> string:lowercase(Str).
 
 -spec uppercase(binary()) -> binary().
 uppercase(Str) -> string:uppercase(Str).
+
+%% Find index of first occurrence of pattern in string, or -1
+-spec index_of(binary(), binary()) -> integer().
+index_of(Pattern, Str) ->
+    case binary:match(Str, Pattern) of
+        {Pos, _} -> Pos;
+        nomatch -> -1
+    end.
+
+%% Check if string starts with prefix
+-spec starts_with(binary(), binary()) -> boolean().
+starts_with(Str, Prefix) ->
+    PLen = byte_size(Prefix),
+    case Str of
+        <<Prefix:PLen/binary, _/binary>> -> true;
+        _ -> false
+    end.
+
+%% Slice from Start to End (0-based, exclusive end). Negative End = from end.
+-spec slice(binary(), integer(), integer()) -> binary().
+slice(Str, Start, End) when End < 0 ->
+    Len = byte_size(Str),
+    ActualEnd = max(0, Len + End),
+    slice(Str, Start, ActualEnd);
+slice(Str, Start, End) ->
+    Len = max(0, End - Start),
+    binary:part(Str, Start, min(Len, byte_size(Str) - Start)).
+
+%% Safe string to integer conversion; returns {some, N} or none
+-spec to_integer(binary()) -> {some, integer()} | none.
+to_integer(Str) ->
+    try
+        N = binary_to_integer(Str),
+        {some, N}
+    catch _:_ ->
+        none
+    end.

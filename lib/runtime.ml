@@ -41,6 +41,18 @@ let builtin_map : builtin PathMap.t =
   ; (["FStar";"List";"Tot";"Base"], "hd"),     { erl_mod = "erlang"; erl_fun = "hd"; arity = 1 }
   ; (["FStar";"List";"Tot";"Base"], "tl"),     { erl_mod = "erlang"; erl_fun = "tl"; arity = 1 }
   ; (["FStar";"List";"Tot";"Base"], "rev"),    { erl_mod = "lists"; erl_fun = "reverse"; arity = 1 }
+  ; (["FStar";"List";"Tot";"Base"], "mem"),    { erl_mod = "fstar_list"; erl_fun = "mem"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "for_all"),{ erl_mod = "fstar_list"; erl_fun = "for_all"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "existsb"),{ erl_mod = "fstar_list"; erl_fun = "existsb"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "nth"),    { erl_mod = "fstar_list"; erl_fun = "nth"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "filter"), { erl_mod = "fstar_list"; erl_fun = "filter"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "fold_left"), { erl_mod = "fstar_list"; erl_fun = "fold_left"; arity = 3 }
+  ; (["FStar";"List";"Tot";"Base"], "fold_right"), { erl_mod = "fstar_list"; erl_fun = "fold_right"; arity = 3 }
+  ; (["FStar";"List";"Tot";"Base"], "flatten"),{ erl_mod = "fstar_list"; erl_fun = "flatten"; arity = 1 }
+  ; (["FStar";"List";"Tot";"Base"], "concatMap"), { erl_mod = "fstar_list"; erl_fun = "concat_map"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "find_index"), { erl_mod = "fstar_list"; erl_fun = "find_index"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "sortBy"), { erl_mod = "fstar_list"; erl_fun = "sort_by"; arity = 2 }
+  ; (["FStar";"List";"Tot";"Base"], "count"),  { erl_mod = "fstar_list"; erl_fun = "count"; arity = 2 }
   (* IO *)
   ; (["FStar";"IO"], "print_string"),          { erl_mod = "io"; erl_fun = "put_chars"; arity = 1 }
   ; (["FStar";"IO"], "print_newline"),         { erl_mod = "fstar_io"; erl_fun = "print_newline"; arity = 1 }
@@ -52,11 +64,15 @@ let builtin_map : builtin PathMap.t =
   ; (["FStar";"String"], "sub"),               { erl_mod = "fstar_string"; erl_fun = "substring"; arity = 3 }
   ; (["FStar";"String"], "list_of_string"),    { erl_mod = "fstar_string"; erl_fun = "list_of_string"; arity = 1 }
   ; (["FStar";"String"], "string_of_list"),    { erl_mod = "fstar_string"; erl_fun = "string_of_list"; arity = 1 }
+  ; (["FStar";"String"], "index_of"),         { erl_mod = "fstar_string"; erl_fun = "index_of"; arity = 2 }
+  ; (["FStar";"String"], "lowercase"),        { erl_mod = "fstar_string"; erl_fun = "lowercase"; arity = 1 }
+  ; (["FStar";"String"], "uppercase"),        { erl_mod = "fstar_string"; erl_fun = "uppercase"; arity = 1 }
   (* Pervasives — fst/snd go through runtime wrappers, not erlang:element *)
   ; (["FStar";"Pervasives"], "fst"),           { erl_mod = "fstar_pervasives"; erl_fun = "fst"; arity = 1 }
   ; (["FStar";"Pervasives"], "snd"),           { erl_mod = "fstar_pervasives"; erl_fun = "snd"; arity = 1 }
   ; (["Prims"], "failwith"),                   { erl_mod = "erlang"; erl_fun = "error"; arity = 1 }
   ; (["Prims"], "string_of_int"),              { erl_mod = "erlang"; erl_fun = "integer_to_binary"; arity = 1 }
+  ; (["Prims"], "int_of_string"),             { erl_mod = "erlang"; erl_fun = "binary_to_integer"; arity = 1 }
   ]
 
 let lookup (path : string list * string) : builtin option =

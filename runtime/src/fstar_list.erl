@@ -1,7 +1,9 @@
 -module(fstar_list).
 -export([map/2, fold_left/3, fold_right/3, filter/2, length/1,
          append/2, rev/1, hd/1, tl/1, mem/2, for_all/2, existsb/2,
-         nth/2, zip/2, unzip/1, flatten/1, concat_map/2]).
+         nth/2, zip/2, unzip/1, flatten/1, concat_map/2,
+         find_index/2, sort_by/2, count/2, drop/2, take/2, join/2,
+         min_element/1]).
 
 -spec map(fun((A) -> B), [A]) -> [B].
 map(F, L) -> lists:map(F, L).
@@ -53,3 +55,30 @@ flatten(L) -> lists:flatten(L).
 
 -spec concat_map(fun((A) -> [B]), [A]) -> [B].
 concat_map(F, L) -> lists:flatmap(F, L).
+
+-spec find_index(fun((A) -> boolean()), [A]) -> {some, non_neg_integer()} | none.
+find_index(F, L) -> find_index(F, L, 0).
+find_index(_, [], _) -> none;
+find_index(F, [H | T], I) ->
+    case F(H) of
+        true -> {some, I};
+        false -> find_index(F, T, I + 1)
+    end.
+
+-spec sort_by(fun((A) -> term()), [A]) -> [A].
+sort_by(F, L) -> lists:sort(fun(A, B) -> F(A) =< F(B) end, L).
+
+-spec count(fun((A) -> boolean()), [A]) -> non_neg_integer().
+count(F, L) -> length(lists:filter(F, L)).
+
+-spec drop(non_neg_integer(), [A]) -> [A].
+drop(N, L) -> lists:nthtail(min(N, length(L)), L).
+
+-spec take(non_neg_integer(), [A]) -> [A].
+take(N, L) -> lists:sublist(L, N).
+
+-spec join(binary(), [binary()]) -> binary().
+join(Sep, L) -> iolist_to_binary(lists:join(Sep, L)).
+
+-spec min_element([A]) -> A.
+min_element([H | T]) -> lists:foldl(fun erlang:min/2, H, T).
