@@ -114,6 +114,7 @@ let tokenize (input : string) : token list =
       | '<' when !pos + 1 < len && input.[!pos + 1] = '>' ->
         pos := !pos + 2; OP "<>"
       | '<' -> advance (); OP "<"
+      | '/' -> advance (); OP "/"
       | ':' when !pos + 1 < len && input.[!pos + 1] = ':' ->
         pos := !pos + 2; CONS
       | '=' -> advance (); EQ
@@ -406,6 +407,8 @@ and infix_op_of_token = function
   | OP "<>" -> Some (["Prims"], "op_disEquality")
   | OP "+" -> Some (["Prims"], "op_Addition")
   | OP "-" -> Some (["Prims"], "op_Subtraction")
+  | OP "/" -> Some (["Prims"], "op_Division")
+  | STAR -> Some (["Prims"], "op_Multiply")
   | IDENT "mod" -> Some (["Prims"], "op_Modulus")
   | IDENT "&&" -> Some (["Prims"], "op_AmpAmp")
   | IDENT "||" -> Some (["Prims"], "op_BarBar")
