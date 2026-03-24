@@ -1,4 +1,5 @@
 -module(fstar_list).
+-compile({no_auto_import,[length/1]}).
 -export([map/2, fold_left/3, fold_right/3, filter/2, length/1,
          append/2, rev/1, hd/1, tl/1, mem/2, for_all/2, existsb/2,
          nth/2, zip/2, unzip/1, flatten/1, concat_map/2,
@@ -69,10 +70,10 @@ find_index(F, [H | T], I) ->
 sort_by(F, L) -> lists:sort(fun(A, B) -> F(A) =< F(B) end, L).
 
 -spec count(fun((A) -> boolean()), [A]) -> non_neg_integer().
-count(F, L) -> length(lists:filter(F, L)).
+count(F, L) -> erlang:length(lists:filter(F, L)).
 
 -spec drop(non_neg_integer(), [A]) -> [A].
-drop(N, L) -> lists:nthtail(min(N, length(L)), L).
+drop(N, L) -> lists:nthtail(min(N, erlang:length(L)), L).
 
 -spec take(non_neg_integer(), [A]) -> [A].
 take(N, L) -> lists:sublist(L, N).
