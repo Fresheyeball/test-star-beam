@@ -354,6 +354,9 @@ and parse_ctor_pat_args s =
     end else begin
       expect s RPAREN; [p]
     end
+  (* Non-parenthesized single argument: Some x, Cons h *)
+  | IDENT _ | INT _ | STRING _ | TTRUE | TFALSE | LBRACKET ->
+    [parse_pat_atom s]
   | _ -> []
 
 and parse_pat s : FA.pattern =
