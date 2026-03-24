@@ -14,10 +14,13 @@ let write_file path contents =
   with
   | Sys_error msg -> Error (Printf.sprintf "Cannot write %s: %s" path msg)
 
-(** Load an .ast file, translate to Core Erlang, and emit as text.
-    Returns the emitted .core text or prints an error and returns a cmdliner error. *)
+(** Load an .ast or .ml file, translate to Core Erlang, and emit as text.
+    Dispatches based on file extension: .ml uses OCaml parser, .ast uses Marshal. *)
 let with_compiled input f =
-  match (try Ok (Fstar_beam.Ingest.load_ast input) with e -> Error (Printexc.to_string e)) with
+  let loader = if Filename.check_suffix input ".ml"
+    then Fstar_beam.Ingest.load_ml
+    else Fstar_beam.Ingest.load_ast in
+  match (try Ok (loader input) with e -> Error (Printexc.to_string e)) with
   | Error msg ->
     Printf.eprintf "Error loading %s: %s\n" input msg;
     `Error (false, "failed to load AST")
@@ -66,17 +69,21 @@ let build input output_dir =
     `Error (false, "file not found")
   end else begin
     let base = Filename.remove_extension (Filename.basename input) in
-    let ast_file = Filename.concat output_dir (base ^ ".ast") in
+    let ml_file = Filename.concat output_dir (base ^ ".ml") in
     (try Unix.mkdir output_dir 0o755 with Unix.Unix_error _ -> ());
     let rc = Sys.command
-      (Printf.sprintf "fstar.exe --codegen Extension --odir %s %s"
+      (Printf.sprintf "fstar.exe --codegen OCaml --odir %s %s"
          (Filename.quote output_dir) (Filename.quote input)) in
     if rc <> 0 then begin
       Printf.eprintf "F* extraction failed for %s\n" input;
       `Error (false, "fstar extraction failed")
-    end else
-      with_compiled ast_file (fun text ->
-        let core_file = Filename.concat output_dir (base ^ ".core") in
+    end else begin
+      try
+        let m = Fstar_beam.Ingest.load_ml ml_file in
+        let cerl = Fstar_beam.Translate.translate_module m in
+        let text = Fstar_beam.Emit.emit_module cerl in
+        let mod_name = cerl.Fstar_beam.Core_erlang.mod_name in
+        let core_file = Filename.concat output_dir (mod_name ^ ".core") in
         match write_file core_file text with
         | Error msg -> Printf.eprintf "%s\n" msg; `Error (false, "write failed")
         | Ok () ->
@@ -84,11 +91,15 @@ let build input output_dir =
             (Printf.sprintf "erlc -o %s %s"
                (Filename.quote output_dir) (Filename.quote core_file)) in
           if rc = 0 then begin
-            Printf.printf "Built %s.beam\n" base; `Ok ()
+            Printf.printf "Built %s.beam\n" mod_name; `Ok ()
           end else begin
             Printf.eprintf "erlc failed for %s\n" core_file;
             `Error (false, "erlc compilation failed")
-          end)
+          end
+      with e ->
+        Printf.eprintf "Translation failed for %s: %s\n" input (Printexc.to_string e);
+        `Error (false, "translation failed")
+    end
   end
 
 (* ── Cmdliner setup ──────────────────────────────────────────── *)
