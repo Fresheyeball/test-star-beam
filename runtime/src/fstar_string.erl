@@ -14,8 +14,14 @@ concat(Sep, Strs) -> iolist_to_binary(lists:join(Sep, Strs)).
 -spec op_hat(binary(), binary()) -> binary().
 op_hat(A, B) -> <<A/binary, B/binary>>.
 
--spec split(binary(), binary()) -> [binary()].
-split(Sep, Str) -> binary:split(Str, Sep, [global]).
+%% F* String.split: list char -> string -> list string
+%% Separators come as a list of char codes from F* extraction
+-spec split([char()] | binary(), binary()) -> [binary()].
+split(Seps, Str) when is_list(Seps) ->
+    Patterns = [<<C/utf8>> || C <- Seps],
+    binary:split(Str, Patterns, [global]);
+split(Sep, Str) when is_binary(Sep) ->
+    binary:split(Str, Sep, [global]).
 
 -spec substring(binary(), non_neg_integer(), non_neg_integer()) -> binary().
 substring(Str, Start, Len) ->
