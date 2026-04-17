@@ -144,7 +144,7 @@ let tokenize (input : string) : token list =
 
 (* ── Parser state ───────────────────────────────────────────── *)
 
-type state = { mutable toks : token list }
+type state = { mutable toks : token list; mutable list_depth : int }
 
 let peek s = match s.toks with t :: _ -> t | [] -> EOF
 let advance s = match s.toks with _ :: rest -> s.toks <- rest | [] -> ()
@@ -403,7 +403,7 @@ and parse_cons_expr s =
     FA.E_seq (e, e2)
   end else e
 
-and is_end_context _s = false (* simplified *)
+and is_end_context s = s.list_depth > 0
 
 and infix_op_of_token = function
   | EQ -> Some (["Prims"], "op_Equality")
@@ -487,12 +487,14 @@ and parse_list_expr s =
     advance s;
     FA.E_ctor ((["Prims"], "Nil"), [])
   end else begin
+    s.list_depth <- s.list_depth + 1;
     let rec elems () =
       let e = parse_expr s in
       if try_eat s SEMI then e :: elems ()
       else [e]
     in
     let es = elems () in
+    s.list_depth <- s.list_depth - 1;
     expect s RBRACKET;
     List.fold_right (fun e acc ->
       FA.E_ctor ((["Prims"], "Cons"), [e; acc])
@@ -836,7 +838,7 @@ let load_ml (path : string) : FA.fstar_module =
   really_input ic input 0 n;
   close_in ic;
   let tokens = tokenize (Bytes.to_string input) in
-  let s = { toks = tokens } in
+  let s = { toks = tokens; list_depth = 0 } in
   let (deps, body) = parse_toplevel s in
   let m = { FA.m_name = module_name_of_path path;
             m_deps = deps;
