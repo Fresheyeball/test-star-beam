@@ -51,7 +51,9 @@ let check input =
     match write_file tmp text with
     | Error msg -> Printf.eprintf "%s\n" msg; `Error (false, "write failed")
     | Ok () ->
-      let rc = Sys.command (Printf.sprintf "erlc -o %s %s"
+      (* +no_ssa_opt: OTP 27 beam_ssa_type crashes on Core Erlang with empty
+         parameter_info maps. Disabling SSA optimization works around this. *)
+      let rc = Sys.command (Printf.sprintf "erlc +no_ssa_opt -o %s %s"
         (Filename.quote (Filename.dirname tmp)) (Filename.quote tmp)) in
       let beam = Filename.remove_extension tmp ^ ".beam" in
       Sys.remove tmp;
@@ -88,7 +90,7 @@ let build input output_dir =
         | Error msg -> Printf.eprintf "%s\n" msg; `Error (false, "write failed")
         | Ok () ->
           let rc = Sys.command
-            (Printf.sprintf "erlc -o %s %s"
+            (Printf.sprintf "erlc +no_ssa_opt -o %s %s"
                (Filename.quote output_dir) (Filename.quote core_file)) in
           if rc = 0 then begin
             Printf.printf "Built %s.beam\n" mod_name; `Ok ()
