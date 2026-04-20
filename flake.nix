@@ -28,6 +28,8 @@
             bisect_ppx
           ];
 
+          nativeCheckInputs = [ pkgs.erlang ];
+
           doCheck = true;
         };
 
@@ -57,9 +59,12 @@
           paths = [ fstar-beam ];
           buildInputs = [ pkgs.makeWrapper ];
           postBuild = ''
+            # Let the caller's Erlang toolchain win when one is already on PATH.
+            # That keeps BEAM output aligned with the runtime OTP version used by
+            # the consuming project, while still providing a fallback here.
             wrapProgram $out/bin/fstar-beam \
               --set FSTAR_BEAM_RUNTIME "${erlangRuntime}/lib/fstar_beam/ebin" \
-              --prefix PATH : "${pkgs.erlang}/bin"
+              --suffix PATH : "${pkgs.erlang}/bin"
           '';
         };
 
@@ -94,6 +99,21 @@
 
         checks = {
           build = fstar-beam;
+          integration = pkgs.stdenv.mkDerivation {
+            pname = "fstar-beam-integration";
+            version = "0.1.0";
+            src = pkgs.lib.cleanSource ./.;
+            nativeBuildInputs = [ wrappedBinary pkgs.fstar pkgs.erlang ];
+            dontConfigure = true;
+            dontBuild = true;
+            checkPhase = ''
+              patchShebangs test/integration/run_tests.sh
+              test/integration/run_tests.sh
+            '';
+            installPhase = ''
+              mkdir -p $out
+            '';
+          };
           runtime = erlangRuntime;
         };
 

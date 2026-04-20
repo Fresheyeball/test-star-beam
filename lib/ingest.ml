@@ -470,16 +470,40 @@ and parse_atom_expr s : FA.expr =
   | _ -> failwith "unexpected token in expression"
 
 and parse_name_expr s =
-  let (path, name) = parse_qualified s in
-  if path = [] then begin
-    (* Local name: variable or local constructor *)
-    if is_upper_ident name then FA.E_ctor (([], name), [])
-    else FA.E_var name
-  end else begin
-    (* Qualified: detect constructors (uppercase name with known paths) *)
-    if is_upper_ident name then FA.E_ctor ((path, name), [])
-    else FA.E_name (path, name)
-  end
+  let first = match eat s with IDENT name -> name | _ -> assert false in
+  let rec parse_projection_tail base =
+    if peek s = DOT then begin
+      advance s;
+      match eat s with
+      | IDENT field -> parse_projection_tail (FA.E_proj (base, field))
+      | _ -> failwith "expected field name after ."
+    end else
+      base
+  in
+  let rec parse_qualified_tail rev_path last =
+    if peek s = DOT then begin
+      advance s;
+      match eat s with
+      | IDENT next -> parse_qualified_tail (last :: rev_path) next
+      | _ -> (List.rev rev_path, last)
+    end else
+      (List.rev rev_path, last)
+  in
+  if peek s = DOT then begin
+    if is_upper_ident first then begin
+      advance s;
+      match eat s with
+      | IDENT next ->
+        let (path, name) = parse_qualified_tail (split_module_name first) next in
+        if is_upper_ident name then FA.E_ctor ((path, name), [])
+        else FA.E_name (path, name)
+      | _ -> failwith "expected qualified identifier after ."
+    end else
+      parse_projection_tail (FA.E_var first)
+  end else if is_upper_ident first then
+    FA.E_ctor (([], first), [])
+  else
+    FA.E_var first
 
 and parse_list_expr s =
   advance s; (* [ *)
