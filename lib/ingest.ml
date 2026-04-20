@@ -494,7 +494,8 @@ and parse_name_expr s =
       advance s;
       match eat s with
       | IDENT next ->
-        let (path, name) = parse_qualified_tail (split_module_name first) next in
+        (* rev_path accumulates in reverse; seed must be reversed too *)
+        let (path, name) = parse_qualified_tail (List.rev (split_module_name first)) next in
         if is_upper_ident name then FA.E_ctor ((path, name), [])
         else FA.E_name (path, name)
       | _ -> failwith "expected qualified identifier after ."

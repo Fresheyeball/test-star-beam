@@ -29,7 +29,28 @@ let test_record_projection_from_local_binding () =
         end
       | _ -> Alcotest.fail "unexpected module shape")
 
+(* Regression: FStar_List_Tot_Base.foo was parsed with a reversed module path
+   because parse_qualified_tail seeded rev_path with the forward-order split.
+   That produced imports like "base_tot_list_fstar" instead of "fstar_list_tot_base". *)
+let test_qualified_multi_segment_module () =
+  with_temp_ml
+    "let foo xs = FStar_List_Tot_Base.length xs\n"
+    (fun path ->
+      let m = Ingest.load_ml path in
+      match m.FA.m_body with
+      | [FA.MI_let (_, [def])] ->
+        begin match def.FA.ld_body with
+        | FA.E_fun ([_],
+              FA.E_app (FA.E_name (["FStar"; "List"; "Tot"; "Base"], "length"), _)) -> ()
+        | body ->
+          Alcotest.failf "unexpected parsed body: %s"
+            (Marshal.to_string body [] |> String.escaped)
+        end
+      | _ -> Alcotest.fail "unexpected module shape")
+
 let () =
   Alcotest.run "ingest"
     [ "field projections",
-      [ Alcotest.test_case "local projection stays E_proj" `Quick test_record_projection_from_local_binding ] ]
+      [ Alcotest.test_case "local projection stays E_proj" `Quick test_record_projection_from_local_binding ]
+    ; "qualified names",
+      [ Alcotest.test_case "multi-segment module path stays forward" `Quick test_qualified_multi_segment_module ] ]
