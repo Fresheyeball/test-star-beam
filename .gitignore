@@ -7,4 +7,6 @@ _coverage/
 *.native
 result
 result-*
+deps
+priv
 erl_crash.dump
