@@ -43,16 +43,32 @@ for fst_file in "$SCRIPT_DIR"/*.fst; do
 
     echo -n "  Testing $base... "
 
-    rm -f "$BUILD_DIR/${base}.ast" "$BUILD_DIR/${base}.ml" "$BUILD_DIR/${base}.core" "$BUILD_DIR/${base}.beam"
+    # Isolate each test's output — some test module names clash with
+    # Erlang stdlib (e.g. Lists -> `lists`) and would poison later tests
+    # if all artefacts shared one directory on the code path.
+    test_build="$BUILD_DIR/$base"
+    rm -rf "$test_build"
+    mkdir -p "$test_build"
 
-    if ! fstar-beam build "$fst_file" --output-dir "$BUILD_DIR" 2>/dev/null; then
+    build_log="$test_build/build.log"
+    if ! fstar-beam build "$fst_file" --output-dir "$test_build" >"$build_log" 2>&1; then
         echo -e "${RED}FAIL${NC} (build)"
+        sed 's/^/      /' "$build_log"
         fail=$((fail + 1))
         continue
     fi
 
-    erl_module=$(echo "$base" | tr '[:upper:]' '[:lower:]')
-    actual=$(erl -noshell -pa "$BUILD_DIR" -pa "$RUNTIME_DIR" \
+    # Pick the actual module name produced by the build — the mangler
+    # prefixes stdlib clashes (e.g. Lists -> m_lists), so we can't just
+    # lowercase the filename.
+    beam_file=$(ls "$test_build"/*.beam 2>/dev/null | head -n 1)
+    if [ -z "$beam_file" ]; then
+        echo -e "${RED}FAIL${NC} (no .beam produced)"
+        fail=$((fail + 1))
+        continue
+    fi
+    erl_module=$(basename "$beam_file" .beam)
+    actual=$(erl -noshell -pa "$test_build" -pa "$RUNTIME_DIR" \
         -eval "${erl_module}:main(ok)" -s init stop 2>&1 || true)
     expected=$(cat "$expected_file")
 

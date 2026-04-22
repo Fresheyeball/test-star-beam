@@ -1,5 +1,6 @@
 module Adt
 
+open FStar.All
 open FStar.IO
 
 type color =
@@ -18,6 +19,7 @@ type shape =
   | Rectangle of int * int
 
 let area (s : shape) : int =
+  let open FStar.Mul in
   match s with
   | Circle r -> r * r * 3
   | Rectangle (w, h) -> w * h

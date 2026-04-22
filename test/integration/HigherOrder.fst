@@ -1,5 +1,6 @@
 module HigherOrder
 
+open FStar.All
 open FStar.IO
 open FStar.List.Tot
 

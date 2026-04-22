@@ -1,5 +1,6 @@
 module ValueBindings
 
+open FStar.All
 open FStar.IO
 
 (* Top-level value bindings — arity 0, no [add_unit].

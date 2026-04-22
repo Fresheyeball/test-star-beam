@@ -106,9 +106,13 @@
             nativeBuildInputs = [ wrappedBinary pkgs.fstar pkgs.erlang ];
             dontConfigure = true;
             dontBuild = true;
+            doCheck = true;
             checkPhase = ''
+              runHook preCheck
               patchShebangs test/integration/run_tests.sh
-              test/integration/run_tests.sh
+              FSTAR_BEAM_RUNTIME=${erlangRuntime}/lib/fstar_beam/ebin \
+                test/integration/run_tests.sh
+              runHook postCheck
             '';
             installPhase = ''
               mkdir -p $out

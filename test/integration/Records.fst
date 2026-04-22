@@ -1,6 +1,8 @@
 module Records
 
+open FStar.All
 open FStar.IO
+open FStar.Mul
 
 type point = { x : int; y : int }
 

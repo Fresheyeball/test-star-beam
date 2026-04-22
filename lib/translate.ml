@@ -268,14 +268,45 @@ and translate_app env f args =
       | None ->
         let (mod_path, name) = path in
         let fn = Name_mangling.mangle_fun_name name in
+        let applied = List.length args in
         if mod_path = env.current_module then
-          let arity = get_arity env path (List.length args) in
-          CE.E_apply
-            (CE.E_fname { fn_name = fn; fn_arity = arity },
-             translated_args)
+          let arity = get_arity env path applied in
+          if applied = arity then
+            CE.E_apply
+              (CE.E_fname { fn_name = fn; fn_arity = arity },
+               translated_args)
+          else if applied < arity then
+            (* Partial application: eta-expand with fresh vars for the
+               missing args so the closure captures the supplied ones. *)
+            let remaining = arity - applied in
+            let (vars, _env') = fresh_vars env remaining "P" in
+            let all_args =
+              translated_args @ List.map (fun v -> CE.E_var v) vars in
+            CE.E_fun (vars,
+              CE.E_apply
+                (CE.E_fname { fn_name = fn; fn_arity = arity }, all_args))
+          else
+            (* Over-application: apply the returned function to the extras. *)
+            let (first_args, rest_args) = split_at arity translated_args in
+            CE.E_apply
+              (CE.E_apply
+                (CE.E_fname { fn_name = fn; fn_arity = arity }, first_args),
+               rest_args)
         else
           let erl_mod = Name_mangling.mangle_module mod_path in
-          remote_call erl_mod fn translated_args
+          let arity = get_arity env path applied in
+          if arity = 0 || applied = arity then
+            (* Arity unknown (0 default) or fully applied: plain remote call. *)
+            remote_call erl_mod fn translated_args
+          else if applied < arity then
+            let remaining = arity - applied in
+            let (vars, _env') = fresh_vars env remaining "P" in
+            let all_args =
+              translated_args @ List.map (fun v -> CE.E_var v) vars in
+            CE.E_fun (vars, remote_call erl_mod fn all_args)
+          else
+            let (first_args, rest_args) = split_at arity translated_args in
+            CE.E_apply (remote_call erl_mod fn first_args, rest_args)
       end
     end
   | _ ->

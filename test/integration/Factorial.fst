@@ -1,6 +1,8 @@
 module Factorial
 
+open FStar.All
 open FStar.IO
+open FStar.Mul
 
 let rec fac (n : nat) : Tot nat (decreases n) =
   if n = 0 then 1

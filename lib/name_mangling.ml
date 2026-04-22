@@ -19,10 +19,28 @@ let escape_char = function
   | c when is_alnum_or_underscore c -> String.make 1 c
   | _ -> "_"
 
-(** Module path to Erlang module name: ["FStar";"List";"Tot"] -> "fstar_list_tot" *)
+(** Erlang stdlib / OTP modules whose names we must not shadow.
+    Shadowing any of these with a user module breaks Erlang's kernel
+    initialisation (proc_lib, logger, etc. call into these during
+    crash reporting) and produces opaque "kernel pid terminated" errors
+    at runtime. *)
+let stdlib_modules =
+  [ "erlang"; "lists"; "maps"; "sets"; "dict"; "ets"; "queue"; "string"
+  ; "binary"; "io"; "io_lib"; "file"; "filename"; "os"; "proc_lib"
+  ; "gen_server"; "gen_statem"; "gen_event"; "supervisor"; "application"
+  ; "kernel"; "error_logger"; "logger"; "init"; "code"; "timer"; "calendar"
+  ; "rand"; "math"; "re"; "base64"; "unicode"; "orddict"; "array"
+  ]
+
+(** Module path to Erlang module name: ["FStar";"List";"Tot"] -> "fstar_list_tot".
+    Single-segment user modules that collide with Erlang stdlib get
+    prefixed with [m_] — otherwise loading the compiled [.beam] with
+    [code:add_path] shadows the stdlib and the runtime crashes. *)
 let mangle_module = function
   | [] -> "unnamed"
-  | parts -> String.lowercase_ascii (String.concat "_" parts)
+  | parts ->
+    let name = String.lowercase_ascii (String.concat "_" parts) in
+    if List.mem name stdlib_modules then "m_" ^ name else name
 
 (** Escape all characters after the first in a variable name *)
 let escape_tail s =
