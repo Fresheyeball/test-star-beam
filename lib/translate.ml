@@ -8,6 +8,11 @@ type env = {
   fresh_counter : int;
   ctor_arities : (FA.path * int) list;
   fun_arities : (FA.path * int) list;
+  (* Top-level value bindings (arity 0, no explicit unit arg). Core Erlang
+     modules only export functions, so these get emitted as zero-arity
+     fundefs — [translate_name] auto-applies references to them so callers
+     receive the stored value rather than a function reference. *)
+  value_bindings : FA.path list;
 }
 
 let empty_env mod_name = {
@@ -15,6 +20,7 @@ let empty_env mod_name = {
   fresh_counter = 0;
   ctor_arities = [];
   fun_arities = [];
+  value_bindings = [];
 }
 
 let fresh_var env prefix =
@@ -47,14 +53,49 @@ let register_ctors env items =
   in
   List.fold_left collect_item env items
 
-(** Register function arities from type annotations, accounting for add_unit *)
+(** Count leading lambdas in an expression — arity fallback when the type
+    annotation is missing. *)
+let rec count_lambdas_top = function
+  | FA.E_fun (binders, body) -> List.length binders + count_lambdas_top body
+  | _ -> 0
+
+(** Compute the declared arity of a top-level let binding: from the type
+    if present, otherwise count leading lambdas. [ld_add_unit] forces ≥ 1. *)
+let arity_of_let_def (def : FA.let_def) =
+  let base = match def.FA.ld_tysc with
+    | Some (_tvars, ty) -> FA.arity_of_ty ty
+    | None -> count_lambdas_top def.FA.ld_body
+  in
+  if def.FA.ld_add_unit then max 1 base else base
+
+(** Register a top-level let binding: record its arity and (if it is a
+    nullary value binding) its path so references auto-apply. *)
+let register_let_def env (def : FA.let_def) =
+  let arity = arity_of_let_def def in
+  let path = (env.current_module, def.FA.ld_name) in
+  let fun_arities = (path, arity) :: env.fun_arities in
+  let value_bindings =
+    if (not def.FA.ld_add_unit) && arity = 0
+    then path :: env.value_bindings
+    else env.value_bindings
+  in
+  { env with fun_arities; value_bindings }
+
+(** Register function arities from type annotations — arity-only shim
+    retained for any callers that don't carry the full let_def. *)
 let register_fun_arity env name tysc add_unit =
   match tysc with
   | Some (_tvars, ty) ->
     let arity = FA.arity_of_ty ty in
     let arity = if add_unit then max 1 arity else arity in
     let path = (env.current_module, name) in
-    { env with fun_arities = (path, arity) :: env.fun_arities }
+    let fun_arities = (path, arity) :: env.fun_arities in
+    let value_bindings =
+      if (not add_unit) && arity = 0
+      then path :: env.value_bindings
+      else env.value_bindings
+    in
+    { env with fun_arities; value_bindings }
   | None -> env
 
 let lookup_arity env path =
@@ -136,7 +177,13 @@ and translate_name env ((mod_path, name) as path) =
       let fn = Name_mangling.mangle_fun_name name in
       let arity = get_arity env path 0 in
       if mod_path = env.current_module then
-        CE.E_fname { fn_name = fn; fn_arity = arity }
+        (* Top-level value bindings (arity 0, no add_unit) are emitted as
+           zero-arity fundefs; referencing them bare should yield the
+           stored value, not a function reference — so auto-apply. *)
+        if List.mem path env.value_bindings then
+          CE.E_apply (CE.E_fname { fn_name = fn; fn_arity = 0 }, [])
+        else
+          CE.E_fname { fn_name = fn; fn_arity = arity }
       else
         let erl_mod = Name_mangling.mangle_module mod_path in
         let (vars, _env') = fresh_vars env arity "A" in
@@ -372,9 +419,7 @@ let translate_module (m : FA.fstar_module) : CE.cerl_module =
   let env = List.fold_left (fun env item ->
     match item with
     | FA.MI_let (_flavor, defs) ->
-      List.fold_left (fun env def ->
-        register_fun_arity env def.FA.ld_name def.FA.ld_tysc def.FA.ld_add_unit
-      ) env defs
+      List.fold_left register_let_def env defs
     | _ -> env
   ) env m.m_body in
   let defs = List.concat_map (fun item ->

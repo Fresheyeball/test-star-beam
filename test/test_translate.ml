@@ -802,6 +802,51 @@ let test_bool_pattern () =
     (match f_cl.CE.cl_pats with [CE.Pat_lit (Lit_atom "false")] -> () | _ -> Alcotest.fail "false pat")
   | _ -> Alcotest.fail "expected 2 clauses"
 
+(* Top-level value binding + a function that references it.
+   Regression for: references to top-level values (arity 0, no add_unit)
+   were emitted as [E_fname value/0] — a function reference — so calling
+   the outer function would return a function value instead of the stored
+   data. Correct translation auto-applies the zero-arity fundef. *)
+let value_ref_module : fstar_module =
+  { m_name = ["Test"; "ValueRef"]
+  ; m_deps = []
+  ; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "the_answer"
+            ; ld_tysc = Some ([], Ty_named ([], (["Prims"], "int")))
+            ; ld_add_unit = false
+            ; ld_body = E_const (C_int "42")
+            }
+          ])
+      ; MI_let (NonRec,
+          [ { ld_name = "get_it"
+            ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")),
+                                    Ty_named ([], (["Prims"], "int"))))
+            ; ld_add_unit = true
+            ; ld_body = E_name (["Test"; "ValueRef"], "the_answer")
+            }
+          ])
+      ]
+  }
+
+let test_value_binding_auto_apply () =
+  let cerl = translate_module value_ref_module in
+  Alcotest.(check int) "two defs" 2 (List.length cerl.CE.mod_defs);
+  let get_it =
+    List.find (fun d -> d.CE.fd_name.fn_name = "get_it") cerl.CE.mod_defs
+  in
+  let inner = match get_it.CE.fd_body with
+    | CE.E_fun (_, inner) -> inner
+    | other -> other
+  in
+  match inner with
+  | CE.E_apply (CE.E_fname { fn_name = "the_answer"; fn_arity = 0 }, []) -> ()
+  | CE.E_fname { fn_name = "the_answer"; _ } ->
+    Alcotest.fail
+      "value-binding reference emitted as bare E_fname — would return a \
+       function reference at runtime instead of the stored value"
+  | _ -> Alcotest.fail "unexpected translation of value-binding reference"
+
 (* Covers L422: MI_exn silently dropped *)
 let test_mi_exn () =
   let m : fstar_module = { m_name = ["Test";"Exn"]; m_deps = []; m_body =
@@ -856,61 +901,7 @@ let () =
         ; Alcotest.test_case "bool pattern" `Quick test_bool_pattern
         ; Alcotest.test_case "MI_exn silently dropped" `Quick test_mi_exn
         ]
-    ]
-
-let test_const_misc () =
-  let cerl = translate_module const_misc_module in
-  Alcotest.(check int) "four defs" 4 (List.length cerl.CE.mod_defs);
-  let body_of n = match (List.nth cerl.CE.mod_defs n).CE.fd_body with
-    | CE.E_fun (_, inner) -> inner
-    | other -> other
-  in
-  (* C_unit → E_lit (Lit_atom "ok") *)
-  (match body_of 0 with
-   | CE.E_lit (Lit_atom "ok") -> ()
-   | _ -> Alcotest.fail "C_unit should translate to E_lit (Lit_atom \"ok\")");
-  (* C_bool true → E_lit (Lit_atom "true") *)
-  (match body_of 1 with
-   | CE.E_lit (Lit_atom "true") -> ()
-   | _ -> Alcotest.fail "C_bool true should translate to E_lit (Lit_atom \"true\")");
-  (* C_bool false → E_lit (Lit_atom "false") *)
-  (match body_of 2 with
-   | CE.E_lit (Lit_atom "false") -> ()
-   | _ -> Alcotest.fail "C_bool false should translate to E_lit (Lit_atom \"false\")");
-  (* C_char 'A' → E_lit (Lit_integer "65") *)
-  (match body_of 3 with
-   | CE.E_lit (Lit_integer "65") -> ()
-   | _ -> Alcotest.fail "C_char 'A' should translate to E_lit (Lit_integer \"65\")")
-
-(* ── Suite ───────────────────────────────────────────────────── *)
-
-let () =
-  Alcotest.run "translate"
-    [ "basic",
-        [ Alcotest.test_case "const 42" `Quick test_const_42
-        ; Alcotest.test_case "add function" `Quick test_add
-        ; Alcotest.test_case "add emits call" `Quick test_add_emits_call
-        ; Alcotest.test_case "add module valid" `Quick test_add_erlc
-        ]
-    ; "adt",
-        [ Alcotest.test_case "option patterns" `Quick test_option_pattern ]
-    ; "recursion",
-        [ Alcotest.test_case "factorial structure" `Quick test_factorial_structure
-        ; Alcotest.test_case "factorial emits" `Quick test_factorial_emits_valid
-        ]
-    ; "boolean",
-        [ Alcotest.test_case "short-circuit &&" `Quick test_bool_short_circuit_and
-        ; Alcotest.test_case "short-circuit ||" `Quick test_bool_short_circuit_or
-        ; Alcotest.test_case "|| bare reference" `Quick test_or_bare_ref
-        ]
-    ; "control",
-        [ Alcotest.test_case "if without else" `Quick test_if_no_else ]
-    ; "records",
-        [ Alcotest.test_case "record construction and projection" `Quick test_record_construction ]
-    ; "coerce",
-        [ Alcotest.test_case "coerce is identity" `Quick test_coerce_identity ]
-    ; "lists",
-        [ Alcotest.test_case "list constructors and patterns" `Quick test_list_constructor ]
-    ; "constants",
-        [ Alcotest.test_case "unit, bool, char constants" `Quick test_const_misc ]
+    ; "value_bindings",
+        [ Alcotest.test_case "top-level value reference auto-applies"
+            `Quick test_value_binding_auto_apply ]
     ]
