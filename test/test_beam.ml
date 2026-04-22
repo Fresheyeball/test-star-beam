@@ -47,7 +47,7 @@ let run_on_beam core_text mod_name =
 
 let golden_test name m () =
   let cerl = Fstar_beam.Translate.translate_module m in
-  let actual_core = Fstar_beam.Emit.emit_module cerl in
+  let actual_core = Fstar_extracted.Emit.emit_module cerl in
   let mod_name = cerl.CE.mod_name in
   (* 1. Golden .core comparison *)
   let golden_core = read_file (Filename.concat golden_dir (name ^ ".core")) in

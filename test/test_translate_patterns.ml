@@ -155,7 +155,7 @@ let test_const_patterns () =
             [ (P_const (C_bool true), None, E_const (C_string "yes"))
             ; (P_const C_unit, None, E_const (C_string "unit"))
             ; (P_const (C_string "hello"), None, E_const (C_string "greeting"))
-            ; (P_const (C_char 'Z'), None, E_const (C_string "z"))
+            ; (P_const (C_char (Char.code 'Z')), None, E_const (C_string "z"))
             ; (P_wild, None, E_const (C_string "other"))
             ])) }]) ] } in
   let cerl = translate_module m in

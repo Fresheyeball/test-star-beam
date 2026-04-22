@@ -38,4 +38,4 @@ let add_module : Fstar_ast.fstar_module =
 
 let () =
   let cerl = Translate.translate_module add_module in
-  print_string (Emit.emit_module cerl)
+  print_string (Fstar_extracted.Emit.emit_module cerl)

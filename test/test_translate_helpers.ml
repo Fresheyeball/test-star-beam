@@ -6,7 +6,7 @@ module CE = Fstar_beam.Core_erlang
 
 let check_string = Alcotest.check Alcotest.string
 
-let emit m = Fstar_beam.Emit.emit_module m
+let emit m = Fstar_extracted.Emit.emit_module m
 
 let contains haystack needle =
   let nlen = String.length needle in

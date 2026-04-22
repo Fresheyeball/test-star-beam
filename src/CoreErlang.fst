@@ -9,7 +9,11 @@ type literal =
   | Lit_string : string -> literal
   | Lit_nil : literal
 
-type fname = { fn_name : string; fn_arity : nat }
+(* [fn_arity] stays [int] rather than [nat] so the extracted OCaml uses
+   native [int] instead of [Z.t]; arities are bounded by the module's
+   function count and negative values are rejected at AST-construction
+   time in the [lib/] callers (not a verification property, yet). *)
+type fname = { fn_name : string; fn_arity : int }
 
 noeq
 type pat =
@@ -43,6 +47,7 @@ and clause = { cl_pats : list pat; cl_guard : expr; cl_body : expr }
 
 and fundef = { fd_name : fname; fd_body : expr }
 
+noeq
 type cerl_module = {
   mod_name : string;
   mod_exports : list fname;

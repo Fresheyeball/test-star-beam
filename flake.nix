@@ -14,13 +14,22 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-        ocamlPackages = pkgs.ocaml-ng.ocamlPackages_5_2;
+        # F* ships its OCaml runtime (Prims, FStar_String, FStar_List_Tot_Base,
+        # etc.) built against a specific OCaml version; mismatching here means
+        # extracted modules can't link. Track the F* package's OCaml.
+        ocamlPackages = pkgs.ocaml-ng.ocamlPackages_5_3;
 
         fstar-beam = ocamlPackages.buildDunePackage {
           pname = "fstar_beam";
           version = "0.1.0";
           src = pkgs.lib.cleanSource ./.;
           duneVersion = "3";
+
+          # [pkgs.fstar] runs the extractor at build time: the library's
+          # core logic is written as F* sources in [src/], extracted to OCaml
+          # via [fstar.exe --codegen OCaml], and compiled into the library
+          # alongside the hand-written [lib/] modules. See [src/dune].
+          nativeBuildInputs = [ pkgs.fstar ];
 
           buildInputs = with ocamlPackages; [
             cmdliner
@@ -139,6 +148,7 @@
 
           packages = with pkgs; [
             erlang
+            fstar
             ocamlPackages.utop
             ocamlPackages.ocaml-lsp
             ocamlPackages.ocamlformat

@@ -1,6 +1,6 @@
 (** Tests for the name mangling module. Pure string function tests. *)
 
-open Fstar_beam.Name_mangling
+open Fstar_extracted.NameMangling
 
 let check_string = Alcotest.check Alcotest.string
 

@@ -1,0 +1,53 @@
+; Extraction of F* sources into OCaml modules that the [fstar_beam] library
+; links directly. The rule runs [fstar.exe --codegen OCaml] at build time;
+; generated [.ml] files land under [_build/] and are NEVER committed.
+;
+; One extraction rule per [.fst] — separate rules keep the dune graph
+; fine-grained, so editing one F* module doesn't re-extract the rest.
+
+(rule
+ (target NameMangling.ml)
+ (deps NameMangling.fst)
+ (action (run fstar.exe --codegen OCaml --odir . %{deps})))
+
+(rule
+ (target FstarAst.ml)
+ (deps FstarAst.fst)
+ (action (run fstar.exe --codegen OCaml --odir . %{deps})))
+
+(rule
+ (target CoreErlang.ml)
+ (deps CoreErlang.fst)
+ (action (run fstar.exe --codegen OCaml --odir . %{deps})))
+
+(rule
+ (target Runtime.ml)
+ (deps Runtime.fst)
+ (action (run fstar.exe --codegen OCaml --odir . %{deps})))
+
+; Emit depends on CoreErlang (via open), so dune needs both [.fst]s
+; available for extraction. Single-file extraction pulls in the .checked
+; deps automatically, but we list the sibling [.fst] explicitly so dune
+; re-runs the rule when the dependency changes.
+(rule
+ (target Emit.ml)
+ (deps Emit.fst CoreErlang.fst)
+ (action (run fstar.exe --codegen OCaml --odir . Emit.fst)))
+
+; Relax warnings-as-errors for generated code. F* emits [uu___] wildcard
+; binders and other constructs that trip the project-wide strict flags;
+; since we don't control the extractor's output, override the top-level
+; [env] for this directory only. Hand-written [lib/] stays strict.
+(env
+ (_
+  (ocamlc_flags (:standard -w -a))
+  (ocamlopt_flags (:standard -w -a))))
+
+; The extracted OCaml references [Prims], [FStar_String], [FStar_List_Tot_Base],
+; [FStar_Char], [FStar_UInt32], [FStar_Pervasives_Native] — all supplied by
+; F*'s own OCaml runtime, shipped as the [fstar.lib] ocamlfind package.
+(library
+ (name fstar_extracted)
+ (public_name fstar_beam.extracted)
+ (libraries fstar.lib)
+ (modules NameMangling FstarAst CoreErlang Runtime Emit))

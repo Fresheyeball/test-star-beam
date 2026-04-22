@@ -25,7 +25,7 @@ let with_compiled input f =
     `Error (false, Printf.sprintf "loading %s: %s" input msg)
   | Ok m ->
     let cerl = Fstar_beam.Translate.translate_module m in
-    let text = Fstar_beam.Emit.emit_module cerl in
+    let text = Fstar_extracted.Emit.emit_module cerl in
     f text
 
 (* ── Commands ────────────────────────────────────────────────── *)
@@ -80,7 +80,7 @@ let build input output_dir =
       try
         let m = Fstar_beam.Ingest.load_ml ml_file in
         let cerl = Fstar_beam.Translate.translate_module m in
-        let text = Fstar_beam.Emit.emit_module cerl in
+        let text = Fstar_extracted.Emit.emit_module cerl in
         let mod_name = cerl.Fstar_beam.Core_erlang.mod_name in
         let core_file = Filename.concat output_dir (mod_name ^ ".core") in
         match write_file core_file text with

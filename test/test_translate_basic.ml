@@ -110,7 +110,7 @@ let const_misc_module : fstar_module =
           [ { ld_name = "get_unit"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "unit")))); ld_add_unit = true; ld_body = E_const C_unit }
           ; { ld_name = "get_true"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool")))); ld_add_unit = true; ld_body = E_const (C_bool true) }
           ; { ld_name = "get_false"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "bool")))); ld_add_unit = true; ld_body = E_const (C_bool false) }
-          ; { ld_name = "get_char"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = true; ld_body = E_const (C_char 'A') }
+          ; { ld_name = "get_char"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = true; ld_body = E_const (C_char (Char.code 'A')) }
           ]) ] }
 
 (* ── Tests ───────────────────────────────────────────────────── *)
@@ -121,14 +121,14 @@ let test_const_42 () =
   Alcotest.(check int) "one def" 1 (List.length cerl.CE.mod_defs);
   let def = List.hd cerl.CE.mod_defs in
   check_string "fun name" "forty_two" def.CE.fd_name.fn_name;
-  Alcotest.(check int) "arity" 1 def.CE.fd_name.fn_arity
+  Alcotest.(check int) "arity" 1 (Z.to_int def.CE.fd_name.fn_arity)
 
 let test_add () =
   let cerl = translate_module add_module in
   check_string "module name" "test_add" cerl.CE.mod_name;
   let def = List.hd cerl.CE.mod_defs in
   check_string "fun name" "add" def.CE.fd_name.fn_name;
-  Alcotest.(check int) "arity" 2 def.CE.fd_name.fn_arity;
+  Alcotest.(check int) "arity" 2 (Z.to_int def.CE.fd_name.fn_arity);
   match def.CE.fd_body with
   | CE.E_fun (args, _body) ->
     Alcotest.(check int) "fun args" 2 (List.length args)
@@ -187,7 +187,7 @@ let test_const_misc () =
   (match body_of 0 with CE.E_lit (Lit_atom "ok") -> () | _ -> Alcotest.fail "C_unit -> ok");
   (match body_of 1 with CE.E_lit (Lit_atom "true") -> () | _ -> Alcotest.fail "C_bool true -> true");
   (match body_of 2 with CE.E_lit (Lit_atom "false") -> () | _ -> Alcotest.fail "C_bool false -> false");
-  (match body_of 3 with CE.E_lit (Lit_integer "65") -> () | _ -> Alcotest.fail "C_char 'A' -> 65")
+  (match body_of 3 with CE.E_lit (Lit_integer "65") -> () | _ -> Alcotest.fail "C_char (Char.code 'A') -> 65")
 
 let test_seq () =
   let m : fstar_module = { m_name = ["Test";"Seq"]; m_deps = []; m_body =

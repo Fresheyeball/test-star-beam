@@ -179,7 +179,7 @@ let test_no_tysc () =
   let cerl = translate_module m in
   let def = List.hd cerl.CE.mod_defs in
   (* No type annotation + non-fun body → arity 0, wrapped in fun() *)
-  Alcotest.(check int) "arity 0" 0 def.CE.fd_name.fn_arity;
+  Alcotest.(check int) "arity 0" 0 (Z.to_int def.CE.fd_name.fn_arity);
   match def.CE.fd_body with
   | CE.E_fun ([], _) -> ()
   | _ -> Alcotest.fail "bare constant should be wrapped in fun()"
@@ -210,7 +210,8 @@ let test_value_binding_auto_apply () =
     | other -> other
   in
   match inner with
-  | CE.E_apply (CE.E_fname { fn_name = "the_answer"; fn_arity = 0 }, []) -> ()
+  | CE.E_apply (CE.E_fname { fn_name = "the_answer"; fn_arity }, [])
+    when Z.equal fn_arity Z.zero -> ()
   | CE.E_fname { fn_name = "the_answer"; _ } ->
     Alcotest.fail
       "value-binding reference emitted as bare E_fname — would return a \
@@ -279,7 +280,7 @@ let test_tuple_return () =
           E_tuple [E_var "x"; E_var "y"]) }]) ] } in
   let cerl = translate_module m in
   let def = List.hd cerl.CE.mod_defs in
-  Alcotest.(check int) "arity 2" 2 def.CE.fd_name.fn_arity;
+  Alcotest.(check int) "arity 2" 2 (Z.to_int def.CE.fd_name.fn_arity);
   match def.CE.fd_body with
   | CE.E_fun ([x; y], CE.E_tuple [CE.E_var x'; CE.E_var y']) ->
     check_string "x" x x'; check_string "y" y y'

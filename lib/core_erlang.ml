@@ -1,51 +1,22 @@
-(** Core Erlang AST — faithful representation of the Core Erlang 1.0.3 IR.
-    This is the compilation target. Everything ends up here. *)
+(** Re-export of the F*-extracted [CoreErlang] module.
 
-type literal =
-  | Lit_atom of string
-  | Lit_integer of string  (* string to support arbitrary-precision BEAM integers *)
-  | Lit_string of string
-  | Lit_nil
+    One adaptation: F*'s [int] extracts to Zarith's [Z.t], so [fname.fn_arity]
+    is a [Z.t] in the extracted OCaml. Hand-written callers throughout
+    [lib/] and tests use native [int]. The [fname] helper here accepts
+    native [int] and performs the one required [Z.of_int]; [fn_arity]
+    as a field still carries [Z.t], so pattern-matching or field access
+    on the extracted type requires [Z.to_int] at the boundary (see the
+    emitter and tests). *)
 
-type fname = { fn_name : string; fn_arity : int }
+include Fstar_extracted.CoreErlang
 
-type pat =
-  | Pat_var of string
-  | Pat_lit of literal
-  | Pat_tuple of pat list
-  | Pat_cons of pat * pat
-  | Pat_wildcard
-  | Pat_alias of string * pat
-    (** [Pat_alias (v, p)] emits Core Erlang's [v = p] — matches [p] and
-        also binds the matched value to [v]. Used to bring record scrutinees
-        into scope for field extraction. *)
+(** Construct an [fname] from a native OCaml [int] arity. *)
+let make_fname ~name ~arity : fname =
+  { fn_name = name; fn_arity = Z.of_int arity }
 
-type expr =
-  | E_lit of literal
-  | E_var of string
-  | E_fname of fname
-  | E_tuple of expr list
-  | E_cons of expr * expr
-  | E_fun of string list * expr
-  | E_let of string list * expr * expr
-  | E_letrec of fundef list * expr
-  | E_case of expr * clause list
-  | E_apply of expr * expr list
-  | E_call of expr * expr * expr list
-  | E_primop of string * expr list
-  | E_try of expr * string list * expr * string list * expr
-  | E_receive of clause list * expr * expr
-  | E_seq of expr * expr
-  | E_catch of expr
+(** Extract [fn_arity] as a native OCaml [int]. *)
+let fname_arity (f : fname) : int = Z.to_int f.fn_arity
 
-and clause = { cl_pats : pat list; cl_guard : expr; cl_body : expr }
-
-and fundef = { fd_name : fname; fd_body : expr }
-
-type cerl_module = {
-  mod_name : string;
-  mod_exports : fname list;
-  mod_defs : fundef list;
-}
-
-let true_guard = E_lit (Lit_atom "true")
+(** Build a [Z.t] from a native [int] for use in record literals where
+    the field expects the extracted [Prims.int] shape. *)
+let zint = Z.of_int

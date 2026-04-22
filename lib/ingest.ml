@@ -278,7 +278,7 @@ let rec parse_pat_atom s : FA.pattern =
   | TFALSE -> advance s; FA.P_const (FA.C_bool false)
   | INT n -> advance s; FA.P_const (FA.C_int n)
   | STRING str -> advance s; FA.P_const (FA.C_string str)
-  | CHAR c -> advance s; FA.P_const (FA.C_char c)
+  | CHAR c -> advance s; FA.P_const (FA.C_char (Char.code c))
   | LBRACKET ->
     advance s;
     if peek s = RBRACKET then (advance s; FA.P_ctor ((["Prims"], "Nil"), []))
@@ -464,7 +464,7 @@ and parse_atom_expr s : FA.expr =
   match peek s with
   | INT n -> advance s; FA.E_const (FA.C_int n)
   | STRING str -> advance s; FA.E_const (FA.C_string str)
-  | CHAR c -> advance s; FA.E_const (FA.C_char c)
+  | CHAR c -> advance s; FA.E_const (FA.C_char (Char.code c))
   | TTRUE -> advance s; FA.E_const (FA.C_bool true)
   | TFALSE -> advance s; FA.E_const (FA.C_bool false)
   | IDENT "()" -> advance s; FA.E_const FA.C_unit

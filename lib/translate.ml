@@ -124,11 +124,11 @@ let translate_const = function
   | FA.C_int s  -> CE.E_lit (Lit_integer s)
   | FA.C_string s ->
     remote_call "erlang" "list_to_binary" [CE.E_lit (Lit_string s)]
-  | FA.C_char c -> CE.E_lit (Lit_integer (string_of_int (Char.code c)))
+  | FA.C_char c -> CE.E_lit (Lit_integer (string_of_int c))
 
 let rec translate_expr env = function
   | FA.E_const c -> translate_const c
-  | FA.E_var id -> CE.E_var (Name_mangling.mangle_var id)
+  | FA.E_var id -> CE.E_var (Fstar_extracted.NameMangling.mangle_var id)
   | FA.E_name path -> translate_name env path
   | FA.E_let (binding, body) -> translate_let env binding body
   | FA.E_app (f, args) -> translate_app env f args
@@ -146,25 +146,25 @@ let rec translate_expr env = function
 and translate_name env ((mod_path, name) as path) =
   match Runtime.lookup path with
   | Some b ->
-    let vars = fresh_vars env b.arity "A" in
+    let vars = fresh_vars env (Z.to_int b.arity) "A" in
     CE.E_fun (vars, remote_call b.erl_mod b.erl_fun
       (List.map (fun v -> CE.E_var v) vars))
   | None ->
     begin match Runtime.is_short_circuit_op path with
     | Some is_and -> translate_short_circuit_ref env is_and
     | None ->
-      let fn = Name_mangling.mangle_fun_name name in
+      let fn = Fstar_extracted.NameMangling.mangle_fun_name name in
       let arity = get_arity env path 0 in
       if mod_path = env.current_module then
         (* Top-level value bindings (arity 0, no add_unit) are emitted as
            zero-arity fundefs; referencing them bare should yield the
            stored value, not a function reference — so auto-apply. *)
         if Runtime.PathMap.mem path env.value_bindings then
-          CE.E_apply (CE.E_fname { fn_name = fn; fn_arity = 0 }, [])
+          CE.E_apply (CE.E_fname { fn_name = fn; fn_arity = Z.of_int 0 }, [])
         else
-          CE.E_fname { fn_name = fn; fn_arity = arity }
+          CE.E_fname { fn_name = fn; fn_arity = Z.of_int arity }
       else
-        let erl_mod = Name_mangling.mangle_module mod_path in
+        let erl_mod = Fstar_extracted.NameMangling.mangle_module mod_path in
         (* Cross-module: in F*, a nullary [unit -> T] function always has
            [add_unit = true] and arity ≥ 1, so an arity-0 remote path is
            necessarily a value binding. Emit the bare remote call — no
@@ -190,19 +190,19 @@ and translate_let env (flavor, defs) body =
   match flavor with
   | FA.NonRec ->
     List.fold_right (fun def acc ->
-      let name = Name_mangling.mangle_var def.FA.ld_name in
+      let name = Fstar_extracted.NameMangling.mangle_var def.FA.ld_name in
       let rhs = translate_def env def in
       CE.E_let ([name], rhs, acc)
     ) defs body'
   | FA.Rec ->
     let fundefs = List.map (fun def ->
-      let name = Name_mangling.mangle_fun_name def.FA.ld_name in
+      let name = Fstar_extracted.NameMangling.mangle_fun_name def.FA.ld_name in
       let arity = match def.FA.ld_tysc with
         | Some (_tvars, ty) -> FA.arity_of_ty ty
         | None -> count_lambdas def.FA.ld_body
       in
       let body_expr = translate_def env def in
-      CE.{ fd_name = { fn_name = name; fn_arity = arity }; fd_body = body_expr }
+      CE.{ fd_name = { fn_name = name; fn_arity = Z.of_int arity }; fd_body = body_expr }
     ) defs in
     CE.E_letrec (fundefs, body')
 
@@ -225,25 +225,25 @@ and translate_app env f args =
       begin match Runtime.lookup path with
       | Some b ->
         let applied = List.length args in
-        if applied = b.arity then
+        if applied = (Z.to_int b.arity) then
           remote_call b.erl_mod b.erl_fun translated_args
-        else if applied < b.arity then
-          let remaining = b.arity - applied in
+        else if applied < (Z.to_int b.arity) then
+          let remaining = (Z.to_int b.arity) - applied in
           let vars = fresh_vars env remaining "P" in
           let all_args = translated_args @ List.map (fun v -> CE.E_var v) vars in
           CE.E_fun (vars, remote_call b.erl_mod b.erl_fun all_args)
         else
-          let (first_args, rest_args) = split_at b.arity translated_args in
+          let (first_args, rest_args) = split_at (Z.to_int b.arity) translated_args in
           CE.E_apply (remote_call b.erl_mod b.erl_fun first_args, rest_args)
       | None ->
         let (mod_path, name) = path in
-        let fn = Name_mangling.mangle_fun_name name in
+        let fn = Fstar_extracted.NameMangling.mangle_fun_name name in
         let applied = List.length args in
         if mod_path = env.current_module then
           let arity = get_arity env path applied in
           if applied = arity then
             CE.E_apply
-              (CE.E_fname { fn_name = fn; fn_arity = arity },
+              (CE.E_fname { fn_name = fn; fn_arity = Z.of_int arity },
                translated_args)
           else if applied < arity then
             (* Partial application: eta-expand with fresh vars for the
@@ -254,16 +254,16 @@ and translate_app env f args =
               translated_args @ List.map (fun v -> CE.E_var v) vars in
             CE.E_fun (vars,
               CE.E_apply
-                (CE.E_fname { fn_name = fn; fn_arity = arity }, all_args))
+                (CE.E_fname { fn_name = fn; fn_arity = Z.of_int arity }, all_args))
           else
             (* Over-application: apply the returned function to the extras. *)
             let (first_args, rest_args) = split_at arity translated_args in
             CE.E_apply
               (CE.E_apply
-                (CE.E_fname { fn_name = fn; fn_arity = arity }, first_args),
+                (CE.E_fname { fn_name = fn; fn_arity = Z.of_int arity }, first_args),
                rest_args)
         else
-          let erl_mod = Name_mangling.mangle_module mod_path in
+          let erl_mod = Fstar_extracted.NameMangling.mangle_module mod_path in
           let arity = get_arity env path applied in
           if arity = 0 || applied = arity then
             (* Arity unknown (0 default) or fully applied: plain remote call. *)
@@ -303,7 +303,7 @@ and translate_short_circuit env is_and args =
 
 (** Lambda — collapse nested lambdas into single multi-arg fun *)
 and translate_fun env binders body =
-  let vars = List.map (fun b -> Name_mangling.mangle_var b.FA.b_name) binders in
+  let vars = List.map (fun b -> Fstar_extracted.NameMangling.mangle_var b.FA.b_name) binders in
   let body' = translate_expr env body in
   let rec collapse acc = function
     | CE.E_fun (more_vars, inner) -> collapse (List.rev_append more_vars acc) inner
@@ -336,7 +336,7 @@ and translate_branch env (pat, guard_opt, body) =
 and translate_pat env = function
   | FA.P_wild -> (CE.Pat_wildcard, [])
   | FA.P_const c -> (translate_const_pat c, [])
-  | FA.P_var id -> (CE.Pat_var (Name_mangling.mangle_var id), [])
+  | FA.P_var id -> (CE.Pat_var (Fstar_extracted.NameMangling.mangle_var id), [])
   | FA.P_ctor (path, pats) -> translate_ctor_pat env path pats
   | FA.P_tuple pats ->
     let (pats', lets) = translate_pat_list env pats in
@@ -352,7 +352,7 @@ and translate_const_pat = function
   | FA.C_bool b -> CE.Pat_lit (Lit_atom (if b then "true" else "false"))
   | FA.C_int s  -> CE.Pat_lit (Lit_integer s)
   | FA.C_string s -> CE.Pat_lit (Lit_string s)
-  | FA.C_char c -> CE.Pat_lit (Lit_integer (string_of_int (Char.code c)))
+  | FA.C_char c -> CE.Pat_lit (Lit_integer (string_of_int c))
 
 and path_to_string ((mods, name) : FA.path) =
   String.concat "." (mods @ [name])
@@ -378,8 +378,8 @@ and translate_ctor_pat env path pats =
           "Some pattern for %s must have exactly 1 argument, got %d"
           (path_to_string path) (List.length pats')))
     else match pats' with
-      | [] -> CE.Pat_lit (Lit_atom (Name_mangling.mangle_ctor path))
-      | _ -> CE.Pat_tuple (CE.Pat_lit (Lit_atom (Name_mangling.mangle_ctor path)) :: pats')
+      | [] -> CE.Pat_lit (Lit_atom (Fstar_extracted.NameMangling.mangle_ctor path))
+      | _ -> CE.Pat_tuple (CE.Pat_lit (Lit_atom (Fstar_extracted.NameMangling.mangle_ctor path)) :: pats')
   in
   (pat, lets)
 
@@ -395,7 +395,7 @@ and translate_record_pat env fields =
     match p with
     | FA.P_wild -> None
     | FA.P_var id ->
-      let name = Name_mangling.mangle_var id in
+      let name = Fstar_extracted.NameMangling.mangle_var id in
       let get_expr =
         remote_call "maps" "get"
           [CE.E_lit (Lit_atom field); CE.E_var rec_var]
@@ -428,8 +428,8 @@ and translate_ctor env path args =
         (path_to_string path) (List.length args')))
     end
   else match args' with
-    | [] -> CE.E_lit (Lit_atom (Name_mangling.mangle_ctor path))
-    | _ -> CE.E_tuple (CE.E_lit (Lit_atom (Name_mangling.mangle_ctor path)) :: args')
+    | [] -> CE.E_lit (Lit_atom (Fstar_extracted.NameMangling.mangle_ctor path))
+    | _ -> CE.E_tuple (CE.E_lit (Lit_atom (Fstar_extracted.NameMangling.mangle_ctor path)) :: args')
 
 (** Record construction — maps:from_list *)
 and translate_record env fields =
@@ -461,14 +461,14 @@ and translate_if env cond then_e else_opt =
     the same top-level fundef list. *)
 let translate_top_let env (_flavor, defs) =
   List.filter_map (fun (def : FA.let_def) ->
-    let name = Name_mangling.mangle_fun_name def.FA.ld_name in
+    let name = Fstar_extracted.NameMangling.mangle_fun_name def.FA.ld_name in
     let arity = arity_of_let_def def in
     let body = translate_def env def in
     let body = match body with
       | CE.E_fun _ -> body
       | _ -> CE.E_fun ([], body)
     in
-    Some CE.{ fd_name = { fn_name = name; fn_arity = arity }; fd_body = body }
+    Some CE.{ fd_name = { fn_name = name; fn_arity = Z.of_int arity }; fd_body = body }
   ) defs
 
 (** Translate an entire F* module to Core Erlang, returning any warnings
@@ -493,7 +493,7 @@ let translate_module_warnings (m : FA.fstar_module) : CE.cerl_module * warning l
   ) m.m_body in
   let exports = List.map (fun d -> d.CE.fd_name) defs in
   let cerl = CE.{
-    mod_name = Name_mangling.mangle_module m.m_name;
+    mod_name = Fstar_extracted.NameMangling.mangle_module m.m_name;
     mod_exports = exports;
     mod_defs = defs;
   } in

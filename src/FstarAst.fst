@@ -76,6 +76,7 @@ type module_item =
   | MI_let : let_binding -> module_item
   | MI_exn : string -> list ty -> module_item
 
+noeq
 type fstar_module = {
   m_name : list string;
   m_deps : list string;
