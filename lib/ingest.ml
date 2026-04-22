@@ -315,9 +315,11 @@ let rec parse_pat_atom s : FA.pattern =
     advance s;
     let p = parse_pat s in
     if peek s = COMMA then begin
+      (* Each tuple element may itself be a cons pattern (h :: t),
+         so collect via [parse_pat], not [parse_pat_atom]. *)
       let rec collect acc =
         if try_eat s COMMA then begin
-          let p2 = parse_pat_atom s in
+          let p2 = parse_pat s in
           collect (p2 :: acc)
         end else List.rev acc
       in
@@ -353,7 +355,7 @@ and parse_ctor_pat_args s =
          F* extracts [Ctor of t1 * t2 * ...] as a single-arity ctor whose
          one payload is a tuple, so the pattern has exactly one sub-pat. *)
       let rec collect acc =
-        if try_eat s COMMA then collect (parse_pat_atom s :: acc)
+        if try_eat s COMMA then collect (parse_pat s :: acc)
         else List.rev acc
       in
       let ps = collect [p] in

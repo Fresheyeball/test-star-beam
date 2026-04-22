@@ -895,6 +895,26 @@ let test_value_binding_cross_module () =
        with binders — should be a bare remote call"
   | _ -> Alcotest.fail "unexpected translation of cross-module value-binding"
 
+(* Tuple return in a top-level def must emit a Core Erlang E_tuple,
+   so Erlang callers get a proper {A, B} tuple. Covers the integration
+   path used by modules like [CiHealth.accumulate_success]. *)
+let test_tuple_return () =
+  let int_ty = Ty_named ([], (["Prims"], "int")) in
+  let m : fstar_module = { m_name = ["Test";"Tup"]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "pair"
+      ; ld_tysc = Some ([], Ty_fun (int_ty, Ty_fun (int_ty, Ty_tuple [int_ty; int_ty])))
+      ; ld_add_unit = false
+      ; ld_body = E_fun ([{ b_name = "x"; b_ty = int_ty }
+                         ; { b_name = "y"; b_ty = int_ty }],
+          E_tuple [E_var "x"; E_var "y"]) }]) ] } in
+  let cerl = translate_module m in
+  let def = List.hd cerl.CE.mod_defs in
+  Alcotest.(check int) "arity 2" 2 def.CE.fd_name.fn_arity;
+  match def.CE.fd_body with
+  | CE.E_fun ([x; y], CE.E_tuple [CE.E_var x'; CE.E_var y']) ->
+    check_string "x" x x'; check_string "y" y y'
+  | _ -> Alcotest.fail "expected fun(X,Y) -> {X, Y}"
+
 (* Covers L422: MI_exn silently dropped *)
 let test_mi_exn () =
   let m : fstar_module = { m_name = ["Test";"Exn"]; m_deps = []; m_body =
@@ -948,6 +968,7 @@ let () =
         ; Alcotest.test_case "nested lambda collapse" `Quick test_nested_lambda
         ; Alcotest.test_case "bool pattern" `Quick test_bool_pattern
         ; Alcotest.test_case "MI_exn silently dropped" `Quick test_mi_exn
+        ; Alcotest.test_case "tuple return" `Quick test_tuple_return
         ]
     ; "value_bindings",
         [ Alcotest.test_case "top-level value reference auto-applies"
