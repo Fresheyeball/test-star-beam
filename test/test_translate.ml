@@ -847,6 +847,54 @@ let test_value_binding_auto_apply () =
        function reference at runtime instead of the stored value"
   | _ -> Alcotest.fail "unexpected translation of value-binding reference"
 
+(* Cross-module reference to a top-level value binding must emit a bare
+   remote call with no args. Eta-wrapping it in [fun () -> call mod:fn()]
+   would reintroduce the thunk bug across module boundaries: callers would
+   receive a function value, not the stored constant. *)
+let test_value_binding_cross_module () =
+  (* Producer declares [the_const : int = 42]. We only translate the
+     consumer — the consumer has no visibility into the producer's
+     env, so it must rely on [get_arity env path 0] returning 0 and
+     treat that as "this is a value binding" for cross-module references. *)
+  let consumer : fstar_module =
+    { m_name = ["Test"; "ConsumerOfConst"]
+    ; m_deps = ["Test.ProducerOfConst"]
+    ; m_body =
+        [ MI_let (NonRec,
+            [ { ld_name = "use_it"
+              ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "unit")),
+                                      Ty_named ([], (["Prims"], "int"))))
+              ; ld_add_unit = true
+              ; ld_body = E_name (["Test"; "ProducerOfConst"], "the_const")
+              }
+            ])
+        ]
+    }
+  in
+  let cerl = translate_module consumer in
+  let use_it =
+    List.find (fun d -> d.CE.fd_name.fn_name = "use_it") cerl.CE.mod_defs
+  in
+  let inner = match use_it.CE.fd_body with
+    | CE.E_fun (_, inner) -> inner
+    | other -> other
+  in
+  match inner with
+  | CE.E_call (CE.E_lit (Lit_atom m),
+               CE.E_lit (Lit_atom f),
+               []) ->
+    check_string "producer module" "test_producerofconst" m;
+    check_string "value name" "the_const" f
+  | CE.E_fun ([], CE.E_call _) ->
+    Alcotest.fail
+      "cross-module value-binding reference was eta-wrapped in a \
+       zero-arg fun — would return a function reference, not the value"
+  | CE.E_fun (_ :: _, _) ->
+    Alcotest.fail
+      "cross-module value-binding reference was eta-wrapped in a fun \
+       with binders — should be a bare remote call"
+  | _ -> Alcotest.fail "unexpected translation of cross-module value-binding"
+
 (* Covers L422: MI_exn silently dropped *)
 let test_mi_exn () =
   let m : fstar_module = { m_name = ["Test";"Exn"]; m_deps = []; m_body =
@@ -903,5 +951,7 @@ let () =
         ]
     ; "value_bindings",
         [ Alcotest.test_case "top-level value reference auto-applies"
-            `Quick test_value_binding_auto_apply ]
+            `Quick test_value_binding_auto_apply
+        ; Alcotest.test_case "cross-module value reference auto-applies"
+            `Quick test_value_binding_cross_module ]
     ]

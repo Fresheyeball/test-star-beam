@@ -186,9 +186,17 @@ and translate_name env ((mod_path, name) as path) =
           CE.E_fname { fn_name = fn; fn_arity = arity }
       else
         let erl_mod = Name_mangling.mangle_module mod_path in
-        let (vars, _env') = fresh_vars env arity "A" in
-        CE.E_fun (vars, remote_call erl_mod fn
-          (List.map (fun v -> CE.E_var v) vars))
+        (* Cross-module: in F*, a nullary [unit -> T] function always has
+           [add_unit = true] and arity ≥ 1, so an arity-0 remote path is
+           necessarily a value binding. Emit the bare remote call — no
+           eta-wrap — otherwise we'd recreate the thunk bug across module
+           boundaries. *)
+        if arity = 0 then
+          remote_call erl_mod fn []
+        else
+          let (vars, _env') = fresh_vars env arity "A" in
+          CE.E_fun (vars, remote_call erl_mod fn
+            (List.map (fun v -> CE.E_var v) vars))
     end
 
 (** Eta-expand a short-circuit operator when referenced without application *)
