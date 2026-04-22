@@ -34,12 +34,6 @@ let rec emit_literal (l : literal) : Tot string =
   | Lit_string s -> "\"" ^ escape_string s ^ "\""
   | Lit_nil -> "[]"
 
-let rec emit_constant (c : constant) : Tot string (decreases c) =
-  match c with
-  | Const_lit l -> emit_literal l
-  | Const_tuple cs -> "{" ^ join ", " (List.Tot.map emit_constant cs) ^ "}"
-  | Const_cons h t -> "[" ^ emit_constant h ^ " | " ^ emit_constant t ^ "]"
-
 let rec emit_pat (p : pat) : Tot string (decreases p) =
   match p with
   | Pat_var v -> v
@@ -105,15 +99,11 @@ and emit_clause (c : clause) : Dv string =
 and emit_fundef (d : fundef) : Dv string =
   fname_str d.fd_name ^ " =\n            " ^ emit_expr d.fd_body
 
-let emit_attr (kv : string & constant) : string =
-  let (name, value) = kv in
-  atom name ^ " = " ^ emit_constant value
-
 let emit_module (m : cerl_module) : Dv string =
   "module " ^ atom m.mod_name ^ " ["
   ^ join ",\n                    " (List.map fname_str m.mod_exports)
   ^ "]\n"
-  ^ "    attributes [" ^ join ",\n                    " (List.map emit_attr m.mod_attrs) ^ "]\n\n"
+  ^ "    attributes []\n\n"
   ^ join "\n\n"
       (List.map (fun (d : fundef) ->
          fname_str d.fd_name ^ " =\n    " ^ emit_expr d.fd_body

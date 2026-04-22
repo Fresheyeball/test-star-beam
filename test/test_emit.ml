@@ -44,7 +44,6 @@ let contains haystack needle =
 let hello_module =
   { mod_name = "hello"
   ; mod_exports = [{ fn_name = "world"; fn_arity = 0 }]
-  ; mod_attrs = []
   ; mod_defs =
       [ { fd_name = { fn_name = "world"; fn_arity = 0 }
         ; fd_body = E_fun ([],
@@ -58,7 +57,6 @@ let hello_module =
 let factorial_module =
   { mod_name = "factorial"
   ; mod_exports = [{ fn_name = "fac"; fn_arity = 1 }]
-  ; mod_attrs = []
   ; mod_defs =
       [ { fd_name = { fn_name = "fac"; fn_arity = 1 }
         ; fd_body = E_fun (["N"],
@@ -85,7 +83,6 @@ let factorial_module =
 let id_module =
   { mod_name = "identity"
   ; mod_exports = [{ fn_name = "id"; fn_arity = 1 }]
-  ; mod_attrs = []
   ; mod_defs =
       [ { fd_name = { fn_name = "id"; fn_arity = 1 }
         ; fd_body = E_fun (["X"], E_var "X")
@@ -96,7 +93,6 @@ let id_module =
 let letrec_module =
   { mod_name = "letrec_test"
   ; mod_exports = [{ fn_name = "go"; fn_arity = 1 }]
-  ; mod_attrs = []
   ; mod_defs =
       [ { fd_name = { fn_name = "go"; fn_arity = 1 }
         ; fd_body = E_fun (["N"],
@@ -125,7 +121,6 @@ let letrec_module =
 let seq_module =
   { mod_name = "seq_test"
   ; mod_exports = [{ fn_name = "main"; fn_arity = 0 }]
-  ; mod_attrs = []
   ; mod_defs =
       [ { fd_name = { fn_name = "main"; fn_arity = 0 }
         ; fd_body = E_fun ([],
@@ -140,7 +135,6 @@ let seq_module =
 let try_module =
   { mod_name = "try_test"
   ; mod_exports = [{ fn_name = "safe_div"; fn_arity = 2 }]
-  ; mod_attrs = []
   ; mod_defs =
       [ { fd_name = { fn_name = "safe_div"; fn_arity = 2 }
         ; fd_body = E_fun (["A"; "B"],
@@ -218,21 +212,90 @@ let test_escape_control_byte_string () =
   let got = escape_string "\x00\x7f\x80" in
   check_string "all three escaped" "\\000\\177\\200" got
 
-(** Round-trip an atom literal with a tab through erlc: if escape_atom_char
-    passes the tab through raw, erlc rejects "'foo\tbar'" with a parse
-    error. This regression-guards the fix. *)
+(** Round-trip atom literals containing a tab, DEL (0x7f), and a high byte
+    (0x80) through erlc. Before the escape fix, any of these characters
+    would pass through raw into [\'...\']-quoted atom syntax and erlc
+    would reject the source with a parse error. Covering all three widens
+    the guard beyond "the one tab character I happened to try." *)
 let escaped_atom_module =
   { mod_name = "esc_atom_test"
-  ; mod_exports = [{ fn_name = "get"; fn_arity = 0 }]
-  ; mod_attrs = []
+  ; mod_exports =
+      [ { fn_name = "tab_name"; fn_arity = 0 }
+      ; { fn_name = "del_name"; fn_arity = 0 }
+      ; { fn_name = "high_name"; fn_arity = 0 }
+      ]
   ; mod_defs =
-      [ { fd_name = { fn_name = "get"; fn_arity = 0 }
-        ; fd_body = E_fun ([], E_lit (Lit_atom "tab\there")) } ]
+      [ { fd_name = { fn_name = "tab_name"; fn_arity = 0 }
+        ; fd_body = E_fun ([], E_lit (Lit_atom "tab\there")) }
+      ; { fd_name = { fn_name = "del_name"; fn_arity = 0 }
+        ; fd_body = E_fun ([], E_lit (Lit_atom "del\x7fhere")) }
+      ; { fd_name = { fn_name = "high_name"; fn_arity = 0 }
+        ; fd_body = E_fun ([], E_lit (Lit_atom "high\x80here")) }
+      ]
   }
 
 let test_emit_escaped_atom_erlc () =
   let text = emit_module escaped_atom_module in
-  assert_erlc_accepts "erlc accepts atom with control byte" text
+  Alcotest.(check bool) "text contains tab octal" true
+    (contains text "\\011");
+  Alcotest.(check bool) "text contains DEL octal" true
+    (contains text "\\177");
+  Alcotest.(check bool) "text contains high byte octal" true
+    (contains text "\\200");
+  assert_erlc_accepts
+    "erlc accepts atoms containing tab, DEL, and a high byte" text
+
+(** erlc round-trips for the expression constructs the translator doesn't
+    yet generate but the emitter fully models — [E_catch] and [E_receive].
+    Keeping the emit paths tested against the real Erlang compiler means
+    that when the translator eventually wires them up (exceptions, process
+    primitives), we already know the low-level shape is accepted. *)
+
+let catch_module =
+  { mod_name = "catch_test"
+  ; mod_exports = [{ fn_name = "maybe"; fn_arity = 0 }]
+  ; mod_defs =
+      [ { fd_name = { fn_name = "maybe"; fn_arity = 0 }
+        ; fd_body = E_fun ([], E_catch (E_lit (Lit_atom "ok"))) } ]
+  }
+
+let test_emit_catch_erlc () =
+  let text = emit_module catch_module in
+  assert_erlc_accepts "erlc accepts catch module" text
+
+(** A trivial [receive] with an [after 0] timeout — flushes any
+    queued-but-unwanted messages, then returns [no_message]. erlc accepts
+    this as a standalone exported function. *)
+let receive_module =
+  { mod_name = "receive_test"
+  ; mod_exports = [{ fn_name = "flush"; fn_arity = 0 }]
+  ; mod_defs =
+      [ { fd_name = { fn_name = "flush"; fn_arity = 0 }
+        ; fd_body = E_fun ([],
+            E_receive (
+              [ { cl_pats = [Pat_wildcard]
+                ; cl_guard = true_guard
+                ; cl_body = E_lit (Lit_atom "got_something") } ],
+              E_lit (Lit_integer "0"),
+              E_lit (Lit_atom "no_message"))) } ]
+  }
+
+let test_emit_receive_erlc () =
+  let text = emit_module receive_module in
+  assert_erlc_accepts "erlc accepts receive module" text
+
+(** [E_primop] is the one variant we can't straightforwardly round-trip
+    through erlc because the primop set is tied to the compiler's internal
+    passes — user-written Core Erlang with most primops produces "undefined
+    primop" diagnostics at BEAM bytecode time even when erlc itself accepts
+    the source. We keep the emit-shape test (below) but explicitly document
+    the absence of a round-trip: when the translator eventually emits a
+    primop, it should accompany that feature with its own end-to-end test. *)
+let test_emit_primop_shape () =
+  let text = emit_expr (E_primop ("match_fail", [E_lit (Lit_atom "badmatch")])) in
+  Alcotest.(check bool) "contains 'primop'" true (contains text "primop");
+  Alcotest.(check bool) "contains op name" true (contains text "match_fail");
+  Alcotest.(check bool) "contains arg atom" true (contains text "badmatch")
 
 let test_emit_pat_alias () =
   check_string "pat alias" "Scrut = _"
@@ -244,7 +307,6 @@ let test_emit_pat_alias () =
 let alias_module =
   { mod_name = "alias_test"
   ; mod_exports = [{ fn_name = "get_x"; fn_arity = 1 }]
-  ; mod_attrs = []
   ; mod_defs =
       [ { fd_name = { fn_name = "get_x"; fn_arity = 1 }
         ; fd_body = E_fun (["M"],
@@ -267,10 +329,6 @@ let test_emit_pat_alias_erlc () =
 let test_emit_seq () =
   let text = emit_expr (E_seq (E_lit (Lit_atom "a"), E_lit (Lit_atom "b"))) in
   Alcotest.(check bool) "contains do" true (contains text "do")
-
-let test_emit_primop () =
-  let text = emit_expr (E_primop ("match_fail", [E_lit (Lit_atom "badmatch")])) in
-  Alcotest.(check bool) "contains primop" true (contains text "primop")
 
 let test_emit_catch () =
   let text = emit_expr (E_catch (E_lit (Lit_atom "ok"))) in
@@ -336,7 +394,7 @@ let test_emit_let_multi_var () =
   Alcotest.(check bool) "has angle brackets" true (contains text "<X, Y>")
 
 let test_emit_empty_module () =
-  let m = { mod_name = "empty"; mod_exports = []; mod_attrs = []; mod_defs = [] } in
+  let m = { mod_name = "empty"; mod_exports = []; mod_defs = [] } in
   let text = emit_module m in
   Alcotest.(check bool) "valid empty module" true (contains text "module 'empty' []");
   assert_erlc_accepts "erlc accepts empty module" text
@@ -367,15 +425,17 @@ let test_emit_receive () =
   Alcotest.(check bool) "has after" true (contains text "after");
   Alcotest.(check bool) "has timeout" true (contains text "5000")
 
-let test_emit_constants_and_attrs () =
-  check_string "const tuple" "{1, 'a'}"
-    (emit_constant (Const_tuple [Const_lit (Lit_integer "1"); Const_lit (Lit_atom "a")]));
-  check_string "const cons" "[1 | []]"
-    (emit_constant (Const_cons (Const_lit (Lit_integer "1"), Const_lit Lit_nil)));
-  let m = { mod_name = "vsn_mod"; mod_exports = []; mod_attrs = [("vsn", Const_lit (Lit_integer "1"))]; mod_defs = [] } in
+(** Emitted modules contain an empty [attributes []] stanza — erlc lets
+    us opt out of all attrs and still produces a valid module. If/when a
+    feature needs module attributes (callbacks, behaviours, explicit vsn),
+    both the AST and this test will need to grow support; until then the
+    empty stanza keeps our output well-formed. *)
+let test_emit_empty_attrs () =
+  let m = { mod_name = "attr_test"; mod_exports = []; mod_defs = [] } in
   let text = emit_module m in
-  Alcotest.(check bool) "attr in module" true (contains text "'vsn' = 1");
-  assert_erlc_accepts "erlc accepts module with attrs" text
+  Alcotest.(check bool) "empty attributes stanza present"
+    true (contains text "attributes []");
+  assert_erlc_accepts "erlc accepts module with empty attributes" text
 
 (* ── Suite ───────────────────────────────────────────────────── *)
 
@@ -402,7 +462,7 @@ let () =
         ]
     ; "expressions",
         [ Alcotest.test_case "seq" `Quick test_emit_seq
-        ; Alcotest.test_case "primop" `Quick test_emit_primop
+        ; Alcotest.test_case "primop shape" `Quick test_emit_primop_shape
         ; Alcotest.test_case "catch" `Quick test_emit_catch
         ; Alcotest.test_case "try single var" `Quick test_emit_try_single_var
         ; Alcotest.test_case "let single var" `Quick test_emit_let_single_var
@@ -424,7 +484,9 @@ let () =
         ; Alcotest.test_case "try erlc" `Quick test_emit_try_erlc
         ; Alcotest.test_case "empty module" `Quick test_emit_empty_module
         ; Alcotest.test_case "pat_alias erlc" `Quick test_emit_pat_alias_erlc
+        ; Alcotest.test_case "catch erlc" `Quick test_emit_catch_erlc
+        ; Alcotest.test_case "receive erlc" `Quick test_emit_receive_erlc
         ; Alcotest.test_case "escaped atom erlc" `Quick test_emit_escaped_atom_erlc
-        ; Alcotest.test_case "constants and attrs" `Quick test_emit_constants_and_attrs
+        ; Alcotest.test_case "empty attrs stanza" `Quick test_emit_empty_attrs
         ]
     ]

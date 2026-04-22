@@ -18,7 +18,14 @@ exception Translation_error of string
 
 type env = {
   current_module : string list;
-  fresh_counter : int;
+  (* [fresh_counter] is a [ref] so that [fresh_var] can mutate it in place.
+     The previous pure-functional version threaded a new env through every
+     caller, but every call site discarded the returned env (`let (_, _env')
+     = ...`), so the counter effectively reset between sibling calls. That
+     produced colliding names (e.g. two record patterns in the same tuple
+     would both be aliased to [_Rec_0], which erlc then rejected). Using a
+     ref makes every [fresh_var] call globally monotonic within a module. *)
+  fresh_counter : int ref;
   fun_arities : int Runtime.PathMap.t;
   (* Top-level value bindings (arity 0, no explicit unit arg). Core Erlang
      modules only export functions, so these get emitted as zero-arity
@@ -29,23 +36,18 @@ type env = {
 
 let empty_env mod_name = {
   current_module = mod_name;
-  fresh_counter = 0;
+  fresh_counter = ref 0;
   fun_arities = Runtime.PathMap.empty;
   value_bindings = Runtime.PathMap.empty;
 }
 
 let fresh_var env prefix =
-  let name = Printf.sprintf "_%s_%d" prefix env.fresh_counter in
-  (name, { env with fresh_counter = env.fresh_counter + 1 })
+  let name = Printf.sprintf "_%s_%d" prefix !(env.fresh_counter) in
+  incr env.fresh_counter;
+  name
 
 let fresh_vars env n prefix =
-  let rec go acc env_acc = function
-    | 0 -> (List.rev acc, env_acc)
-    | k ->
-      let (v, env') = fresh_var env_acc prefix in
-      go (v :: acc) env' (k - 1)
-  in
-  go [] env n
+  List.init n (fun _ -> fresh_var env prefix)
 
 (** Count leading lambdas in an expression — arity fallback when the type
     annotation is missing. *)
@@ -144,7 +146,7 @@ let rec translate_expr env = function
 and translate_name env ((mod_path, name) as path) =
   match Runtime.lookup path with
   | Some b ->
-    let (vars, _env') = fresh_vars env b.arity "A" in
+    let vars = fresh_vars env b.arity "A" in
     CE.E_fun (vars, remote_call b.erl_mod b.erl_fun
       (List.map (fun v -> CE.E_var v) vars))
   | None ->
@@ -171,15 +173,15 @@ and translate_name env ((mod_path, name) as path) =
         if arity = 0 then
           remote_call erl_mod fn []
         else
-          let (vars, _env') = fresh_vars env arity "A" in
+          let vars = fresh_vars env arity "A" in
           CE.E_fun (vars, remote_call erl_mod fn
             (List.map (fun v -> CE.E_var v) vars))
     end
 
 (** Eta-expand a short-circuit operator when referenced without application *)
 and translate_short_circuit_ref env is_and =
-  let (va, env') = fresh_var env "A" in
-  let (vb, _env'') = fresh_var env' "B" in
+  let va = fresh_var env "A" in
+  let vb = fresh_var env "B" in
   CE.E_fun ([va; vb], make_short_circuit_case is_and (CE.E_var va) (CE.E_var vb))
 
 (** Let binding — non-recursive becomes E_let, recursive becomes E_letrec *)
@@ -227,7 +229,7 @@ and translate_app env f args =
           remote_call b.erl_mod b.erl_fun translated_args
         else if applied < b.arity then
           let remaining = b.arity - applied in
-          let (vars, _env') = fresh_vars env remaining "P" in
+          let vars = fresh_vars env remaining "P" in
           let all_args = translated_args @ List.map (fun v -> CE.E_var v) vars in
           CE.E_fun (vars, remote_call b.erl_mod b.erl_fun all_args)
         else
@@ -247,7 +249,7 @@ and translate_app env f args =
             (* Partial application: eta-expand with fresh vars for the
                missing args so the closure captures the supplied ones. *)
             let remaining = arity - applied in
-            let (vars, _env') = fresh_vars env remaining "P" in
+            let vars = fresh_vars env remaining "P" in
             let all_args =
               translated_args @ List.map (fun v -> CE.E_var v) vars in
             CE.E_fun (vars,
@@ -268,7 +270,7 @@ and translate_app env f args =
             remote_call erl_mod fn translated_args
           else if applied < arity then
             let remaining = arity - applied in
-            let (vars, _env') = fresh_vars env remaining "P" in
+            let vars = fresh_vars env remaining "P" in
             let all_args =
               translated_args @ List.map (fun v -> CE.E_var v) vars in
             CE.E_fun (vars, remote_call erl_mod fn all_args)
@@ -288,7 +290,7 @@ and translate_short_circuit env is_and args =
   | [a; b] ->
     make_short_circuit_case is_and (translate_expr env a) (translate_expr env b)
   | [a] ->
-    let (vb, _env') = fresh_var env "B" in
+    let vb = fresh_var env "B" in
     CE.E_fun ([vb], make_short_circuit_case is_and (translate_expr env a) (CE.E_var vb))
   | [] ->
     (* Bare reference would have taken the [translate_short_circuit_ref] path;
@@ -388,7 +390,7 @@ and translate_ctor_pat env path pats =
     further decomposition we don't yet support — raises
     [Translation_error] rather than silently dropping the constraint. *)
 and translate_record_pat env fields =
-  let (rec_var, _env') = fresh_var env "Rec" in
+  let rec_var = fresh_var env "Rec" in
   let lets = List.filter_map (fun (field, p) ->
     match p with
     | FA.P_wild -> None
@@ -493,7 +495,6 @@ let translate_module_warnings (m : FA.fstar_module) : CE.cerl_module * warning l
   let cerl = CE.{
     mod_name = Name_mangling.mangle_module m.m_name;
     mod_exports = exports;
-    mod_attrs = [];
     mod_defs = defs;
   } in
   (cerl, warnings)

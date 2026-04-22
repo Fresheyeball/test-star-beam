@@ -9,10 +9,10 @@
  (libraries fstar_beam alcotest))
 
 (tests
- (names test_emit test_translate_basic test_translate_patterns test_translate_application test_translate_modules test_name_mangling test_beam test_ingest)
- (modules test_emit test_translate_basic test_translate_patterns test_translate_application test_translate_modules test_name_mangling test_beam test_ingest)
- (libraries fstar_beam beam_cases test_translate_helpers alcotest)
- (deps (glob_files golden/*.core) (glob_files golden/*.expected)))
+ (names test_emit test_translate_basic test_translate_patterns test_translate_application test_translate_modules test_name_mangling test_beam test_ingest test_cli)
+ (modules test_emit test_translate_basic test_translate_patterns test_translate_application test_translate_modules test_name_mangling test_beam test_ingest test_cli)
+ (libraries fstar_beam beam_cases test_translate_helpers alcotest unix)
+ (deps (glob_files golden/*.core) (glob_files golden/*.expected) %{bin:fstar-beam}))
 
 (executable
  (name gen_test_core)

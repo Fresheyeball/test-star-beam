@@ -337,6 +337,5 @@ let translate_module (m : FstarAst.fstar_module) : Dv CoreErlang.cerl_module =
   let exports = List.map (fun (d : CoreErlang.fundef) -> d.fd_name) defs in
   { mod_name = NameMangling.mangle_module m.m_name;
     mod_exports = exports;
-    mod_attrs = [];
     mod_defs = defs;
   }

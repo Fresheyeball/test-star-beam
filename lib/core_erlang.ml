@@ -42,15 +42,9 @@ and clause = { cl_pats : pat list; cl_guard : expr; cl_body : expr }
 
 and fundef = { fd_name : fname; fd_body : expr }
 
-type constant =
-  | Const_lit of literal
-  | Const_tuple of constant list
-  | Const_cons of constant * constant
-
 type cerl_module = {
   mod_name : string;
   mod_exports : fname list;
-  mod_attrs : (string * constant) list;
   mod_defs : fundef list;
 }
 

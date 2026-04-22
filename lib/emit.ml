@@ -65,11 +65,6 @@ let emit_literal = function
   | Lit_string s -> "\"" ^ escape_string s ^ "\""
   | Lit_nil -> "[]"
 
-let rec emit_constant = function
-  | Const_lit l -> emit_literal l
-  | Const_tuple cs -> "{" ^ String.concat ", " (List.map emit_constant cs) ^ "}"
-  | Const_cons (h, t) -> "[" ^ emit_constant h ^ " | " ^ emit_constant t ^ "]"
-
 let rec emit_pat = function
   | Pat_var v -> v
   | Pat_lit l -> emit_literal l
@@ -129,9 +124,6 @@ and emit_clause c =
 and emit_fundef d =
   fname_str d.fd_name ^ " =\n" ^ i_arg_value ^ emit_expr d.fd_body
 
-let emit_attr (name, value) =
-  atom name ^ " = " ^ emit_constant value
-
 let emit_module m =
   let buf = Buffer.create 256 in
   Buffer.add_string buf "module ";
@@ -139,10 +131,7 @@ let emit_module m =
   Buffer.add_string buf " [";
   Buffer.add_string buf
     (String.concat (",\n" ^ i_align_header) (List.map fname_str m.mod_exports));
-  Buffer.add_string buf "]\n    attributes [";
-  Buffer.add_string buf
-    (String.concat (",\n" ^ i_align_header) (List.map emit_attr m.mod_attrs));
-  Buffer.add_string buf "]\n\n";
+  Buffer.add_string buf "]\n    attributes []\n\n";
   Buffer.add_string buf
     (String.concat "\n\n" (List.map (fun d ->
        fname_str d.fd_name ^ " =\n" ^ i_module_body ^ emit_expr d.fd_body

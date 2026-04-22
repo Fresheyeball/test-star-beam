@@ -222,18 +222,133 @@ let test_record_pattern () =
   | None -> Alcotest.fail "expected case"
 
 (** Record fields that aren't simple variable or wildcard binders must fail
-    loudly rather than silently discarding the constraint. *)
-let test_record_pattern_nested_rejects () =
-  let m : fstar_module = { m_name = ["Test";"RecPatBad"]; m_deps = []; m_body =
-    [ MI_let (NonRec, [{ ld_name = "match_rec"; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int")))); ld_add_unit = false
+    loudly rather than silently discarding the constraint. One test per
+    rejected sub-pattern shape so we know each falls through to the raise
+    (not just one path masking the others). *)
+let assert_rejects_record_field_subpat ~name ~sub_pat =
+  let m : fstar_module = { m_name = ["Test";"RecPatBad_" ^ name]; m_deps = []; m_body =
+    [ MI_let (NonRec, [{ ld_name = "match_rec"
+      ; ld_tysc = Some ([], Ty_fun (Ty_named ([], (["Prims"], "int")), Ty_named ([], (["Prims"], "int"))))
+      ; ld_add_unit = false
       ; ld_body = E_fun ([{ b_name = "r"; b_ty = Ty_named ([], (["Prims"], "int")) }],
           E_match (E_var "r",
-            [ (P_record [("x", P_tuple [P_var "a"; P_var "b"])], None, E_var "A") ])) }]) ] } in
+            [ (P_record [("x", sub_pat)], None, E_const (C_int "0")) ])) }]) ] } in
   match translate_module m with
   | exception Fstar_beam.Translate.Translation_error msg ->
-    Alcotest.(check bool) "mentions record field"
+    Alcotest.(check bool) (name ^ ": mentions record field")
       true (contains msg "record field")
-  | _ -> Alcotest.fail "expected Translation_error for nested record pattern"
+  | _ ->
+    Alcotest.fail (name ^ ": expected Translation_error")
+
+let test_record_pattern_nested_rejects () =
+  assert_rejects_record_field_subpat
+    ~name:"tuple" ~sub_pat:(P_tuple [P_var "a"; P_var "b"])
+
+let test_record_pattern_ctor_rejects () =
+  assert_rejects_record_field_subpat
+    ~name:"ctor"
+    ~sub_pat:(P_ctor ((["FStar";"Pervasives";"Native"], "Some"), [P_var "a"]))
+
+let test_record_pattern_const_rejects () =
+  assert_rejects_record_field_subpat
+    ~name:"const" ~sub_pat:(P_const (C_int "0"))
+
+let test_record_pattern_record_rejects () =
+  assert_rejects_record_field_subpat
+    ~name:"record" ~sub_pat:(P_record [("y", P_var "z")])
+
+(** Regression guard for a real bug that was live until [fresh_counter] was
+    changed to a [ref]. Previously every [fresh_var] call returned a new env
+    that every call site then discarded, so sibling calls all saw the same
+    counter value and produced the same name. In the specific case of two
+    record patterns in the same tuple pattern, that meant both got aliased
+    to [_Rec_0] in the SAME clause scope — which is either two duplicate
+    bindings of the same variable (erlc rejects) or, depending on the
+    exact pattern, silently binds the first match value twice and drops
+    the second.
+
+    This test asserts the aliases in that tuple pattern are distinct. *)
+let test_fresh_counter_sibling_record_patterns () =
+  let int_ty = Ty_named ([], (["Prims"], "int")) in
+  let pair_ty =
+    Ty_named ([], (["Test"; "FreshCtr"], "pair"))
+  in
+  let m : fstar_module =
+    { m_name = ["Test"; "FreshCtr"]; m_deps = []; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "sum"
+            ; ld_tysc = Some ([], Ty_fun (pair_ty, int_ty))
+            ; ld_add_unit = false
+            ; ld_body = E_fun ([{ b_name = "p"; b_ty = pair_ty }],
+                E_match (E_var "p",
+                  [ ( P_tuple
+                        [ P_record [("a", P_var "va")]
+                        ; P_record [("b", P_var "vb")]
+                        ]
+                    , None
+                    , E_app (E_name (["Prims"], "op_Addition"),
+                             [E_var "va"; E_var "vb"]))
+                  ])) } ])
+      ] }
+  in
+  let cerl = translate_module m in
+  match find_case (List.hd cerl.CE.mod_defs).CE.fd_body with
+  | Some (clause :: _) ->
+    (match clause.CE.cl_pats with
+     | [CE.Pat_tuple
+         [ CE.Pat_alias (v1, CE.Pat_wildcard)
+         ; CE.Pat_alias (v2, CE.Pat_wildcard) ]] ->
+       Alcotest.(check bool)
+         "sibling record aliases must be distinct"
+         true (v1 <> v2)
+     | _ ->
+       Alcotest.fail
+         "expected tuple of two Pat_alias wrappers over wildcards")
+  | _ -> Alcotest.fail "expected a case with at least one clause"
+
+(** End-to-end sanity check: the sibling-record shape emits Core Erlang
+    that erlc accepts. This doesn't uniquely guard against the
+    alias-collision bug (erlc happens to accept duplicate [Pat_alias]
+    bindings by treating them as equality constraints — the above
+    structural test is the real regression guard); it just ensures the
+    shape we emit today remains well-formed from erlc's perspective. *)
+let test_fresh_counter_sibling_erlc () =
+  let int_ty = Ty_named ([], (["Prims"], "int")) in
+  let pair_ty = Ty_named ([], (["Test"; "FreshCtr"], "pair")) in
+  let m : fstar_module =
+    { m_name = ["Test"; "FreshCtrErlc"]; m_deps = []; m_body =
+      [ MI_let (NonRec,
+          [ { ld_name = "sum"
+            ; ld_tysc = Some ([], Ty_fun (pair_ty, int_ty))
+            ; ld_add_unit = false
+            ; ld_body = E_fun ([{ b_name = "p"; b_ty = pair_ty }],
+                E_match (E_var "p",
+                  [ ( P_tuple
+                        [ P_record [("a", P_var "va")]
+                        ; P_record [("b", P_var "vb")]
+                        ]
+                    , None
+                    , E_app (E_name (["Prims"], "op_Addition"),
+                             [E_var "va"; E_var "vb"]))
+                  ])) } ])
+      ] }
+  in
+  let text = emit (translate_module m) in
+  (* The erlc binary lives in the nix-shell PATH at test time. Skip when
+     unavailable; we already assert structural distinctness above — this
+     just proves the names survive to an erlc-accepted module. *)
+  if Sys.command "erlc -version 2>/dev/null" = 0 then begin
+    let tmp = Filename.temp_file "test_fresh_counter_" ".core" in
+    let oc = open_out tmp in
+    output_string oc text;
+    close_out oc;
+    let rc = Sys.command (Printf.sprintf "erlc -o %s %s 2>/dev/null"
+      (Filename.quote (Filename.dirname tmp)) (Filename.quote tmp)) in
+    Sys.remove tmp;
+    let beam = Filename.remove_extension tmp ^ ".beam" in
+    (try Sys.remove beam with Sys_error _ -> ());
+    Alcotest.(check int) "erlc accepts the sibling-record module" 0 rc
+  end
 
 (* Covers L297: C_bool pattern — both true and false *)
 let test_bool_pattern () =
@@ -263,6 +378,13 @@ let () =
     ; "match_guard", [ Alcotest.test_case "match with guard" `Quick test_match_guard ]
     ; "record_pattern",
         [ Alcotest.test_case "binds fields via alias + maps:get" `Quick test_record_pattern
-        ; Alcotest.test_case "rejects nested sub-pattern" `Quick test_record_pattern_nested_rejects ]
+        ; Alcotest.test_case "rejects tuple sub-pattern" `Quick test_record_pattern_nested_rejects
+        ; Alcotest.test_case "rejects ctor sub-pattern" `Quick test_record_pattern_ctor_rejects
+        ; Alcotest.test_case "rejects const sub-pattern" `Quick test_record_pattern_const_rejects
+        ; Alcotest.test_case "rejects nested record sub-pattern" `Quick test_record_pattern_record_rejects
+        ; Alcotest.test_case "fresh_counter: sibling records get distinct aliases"
+            `Quick test_fresh_counter_sibling_record_patterns
+        ; Alcotest.test_case "fresh_counter: sibling-record module accepted by erlc"
+            `Quick test_fresh_counter_sibling_erlc ]
     ; "bool_pattern", [ Alcotest.test_case "bool pattern" `Quick test_bool_pattern ]
     ]

@@ -203,8 +203,78 @@ The core translation logic lives in `lib/` (OCaml — the live compiler).
 Parallel F\* sources in `src/` capture the same algorithms for eventual
 verification, but they are **currently out of sync with `lib/`** and are
 not yet extracted into the build — treat them as a design reference, not
-as executable code. Closing that gap (wiring F\* extraction into `dune`
-and making `src/` the source of truth) is tracked as a separate effort.
+as executable code.
+
+#### Closure plan: making `src/*.fst` canonical
+
+What it would take to delete the hand-written `lib/*.ml` copies and have
+`dune` build the library from extracted F\* output instead.
+
+**1. Feature-parity gaps in `src/` vs `lib/`.** Before extraction is
+worth wiring up, `src/*.fst` has to catch up:
+
+- `src/Translate.fst` — missing `value_bindings` tracking and nullary
+  auto-application, `arity_of_let_def` + `ld_add_unit`-aware arity,
+  saturated / partial / over-application dispatch for non-builtin calls,
+  short-circuit `&&`/`||` desugaring and eta-expansion
+  (`translate_short_circuit`, `translate_short_circuit_ref`), stdlib-
+  clash `m_`-prefix handling, record patterns via `Pat_alias` +
+  `maps:get` lets, `Translation_error` instead of sentinel atoms, and
+  `Warn_exception_dropped` for `MI_exn`.
+- `src/NameMangling.fst` — missing `stdlib_modules` list / `m_` prefix,
+  and the leading-`_` / empty-name branches of `mangle_var`.
+- `src/Runtime.fst` — missing `is_short_circuit_op`, `PathMap` (O(log n)
+  lookup), and roughly half the builtin table (`fstar_list.*`,
+  `fstar_string.*`, `fstar_pervasives.fst`/`snd`, `parse_int`, etc.).
+- `src/Emit.fst` — missing `escape_atom_char` / non-printable octal
+  escaping and the named `i_*` indentation constants.
+- No F\* counterpart to `lib/ingest.ml` (881 lines of OCaml-extraction
+  parsing) — this one probably stays in OCaml; it's plumbing, not
+  verifiable logic.
+
+**2. Extraction pipeline.** Add a `src/dune` with a rule that invokes
+`fstar.exe --codegen OCaml --odir . src/*.fst` (the same invocation
+`bin/main.ml:74` already uses on user code), feeding the generated
+`.ml` into a second `(library ...)` stanza that `fstar_beam` depends
+on. Outputs land in `_build/` — never committed (see `Makefile:27`,
+which already stubs this out). In `flake.nix`, add `pkgs.fstar` to
+`buildInputs` of the `fstar-beam` derivation so the rule has
+`fstar.exe` at build time (currently only `checks.integration` pulls
+it in).
+
+**3. Cut-over criteria.** Delete a `lib/*.ml` module only after the
+full test suite — `dune runtest` (91 unit + 8 BEAM golden) **and**
+`nix flake check` (which runs `test/integration/run_tests.sh`) — passes
+with its F\*-extracted replacement swapped in. Golden files in
+`test/golden/` must match byte-for-byte; any diff means a behavioural
+regression, not a cosmetic one.
+
+**4. Minimum viable path.** Start with `src/NameMangling.fst`: it's the
+smallest module, pure-`Tot`, zero dependencies on the rest of `src/`.
+Extract it, alias the generated module as `Name_mangling` in
+`lib/dune`, delete `lib/name_mangling.ml`, and confirm all tests still
+pass. That proves the pipeline works end-to-end before tackling
+`Translate.fst`.
+
+**5. Known blockers.**
+
+- F\*'s `--codegen OCaml` produces `.ml` that uses
+  `Prims.*` / `FStar_List_Tot_Base.*` runtime modules; linking the
+  output means either vendoring those (they ship with the F\*
+  distribution under `ulib/ml/`) or depending on an installed
+  `fstar-tactics-lib` / equivalent — neither is currently in
+  `flake.nix`.
+- The extracted `.ml` won't match `lib/*.ml` naming (`Translate.ml`
+  vs `translate.ml`, capitalised constructors, curried arrows instead
+  of tupled arguments). Call-sites in `bin/main.ml` and tests will
+  need updating, or a thin shim layer added.
+- Several `lib/*.ml` functions raise exceptions (`Translation_error`,
+  `Failure`); the F\* counterparts will need either an effectful
+  return type (`ML` / `Exn`) or a `result`-style sum — picking which
+  determines how much of the call graph has to change.
+- `lib/runtime.ml` uses `Map.Make` for O(log n) lookup;
+  `src/Runtime.fst` currently does O(n) `List.find`. Either accept
+  the perf hit post-extraction or port to `FStar.OrdMap` first.
 
 ```
 lib/core_erlang.ml     Core Erlang AST types
