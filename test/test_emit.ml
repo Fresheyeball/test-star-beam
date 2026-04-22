@@ -200,6 +200,68 @@ let test_emit_pat_cons () =
 let test_emit_pat_wildcard () =
   check_string "pat wildcard" "_" (emit_pat Pat_wildcard)
 
+(** Control bytes in atoms/strings must be octal-escaped — otherwise erlc
+    rejects the source. The test pairs both the exact escape output and a
+    round-trip through erlc for a module whose name contains a null byte
+    (exercising the mangler) is out of scope; we settle for checking the
+    emission shape and an erlc round-trip on an atom literal whose content
+    contains a tab and high byte. *)
+let test_escape_control_byte_atom () =
+  check_string "null byte escaped" "\\000"
+    (escape_atom_char '\x00');
+  check_string "DEL escaped" "\\177"
+    (escape_atom_char '\x7f');
+  check_string "high byte escaped" "\\200"
+    (escape_atom_char '\x80')
+
+let test_escape_control_byte_string () =
+  let got = escape_string "\x00\x7f\x80" in
+  check_string "all three escaped" "\\000\\177\\200" got
+
+(** Round-trip an atom literal with a tab through erlc: if escape_atom_char
+    passes the tab through raw, erlc rejects "'foo\tbar'" with a parse
+    error. This regression-guards the fix. *)
+let escaped_atom_module =
+  { mod_name = "esc_atom_test"
+  ; mod_exports = [{ fn_name = "get"; fn_arity = 0 }]
+  ; mod_attrs = []
+  ; mod_defs =
+      [ { fd_name = { fn_name = "get"; fn_arity = 0 }
+        ; fd_body = E_fun ([], E_lit (Lit_atom "tab\there")) } ]
+  }
+
+let test_emit_escaped_atom_erlc () =
+  let text = emit_module escaped_atom_module in
+  assert_erlc_accepts "erlc accepts atom with control byte" text
+
+let test_emit_pat_alias () =
+  check_string "pat alias" "Scrut = _"
+    (emit_pat (Pat_alias ("Scrut", Pat_wildcard)))
+
+(** A function that pattern-matches via [Pat_alias] and calls [maps:get] on
+    the aliased name. erlc must accept this — this is how record patterns
+    reach the BEAM. *)
+let alias_module =
+  { mod_name = "alias_test"
+  ; mod_exports = [{ fn_name = "get_x"; fn_arity = 1 }]
+  ; mod_attrs = []
+  ; mod_defs =
+      [ { fd_name = { fn_name = "get_x"; fn_arity = 1 }
+        ; fd_body = E_fun (["M"],
+            E_case (E_var "M",
+              [ { cl_pats = [Pat_alias ("R", Pat_wildcard)]
+                ; cl_guard = true_guard
+                ; cl_body = E_call
+                    (E_lit (Lit_atom "maps"), E_lit (Lit_atom "get"),
+                     [E_lit (Lit_atom "x"); E_var "R"]) } ]))
+        }
+      ]
+  }
+
+let test_emit_pat_alias_erlc () =
+  let text = emit_module alias_module in
+  assert_erlc_accepts "erlc accepts pat_alias module" text
+
 (* ── Expression tests ────────────────────────────────────────── *)
 
 let test_emit_seq () =
@@ -336,6 +398,7 @@ let () =
         ; Alcotest.test_case "tuple" `Quick test_emit_pat_tuple
         ; Alcotest.test_case "cons" `Quick test_emit_pat_cons
         ; Alcotest.test_case "wildcard" `Quick test_emit_pat_wildcard
+        ; Alcotest.test_case "alias" `Quick test_emit_pat_alias
         ]
     ; "expressions",
         [ Alcotest.test_case "seq" `Quick test_emit_seq
@@ -348,6 +411,8 @@ let () =
         ; Alcotest.test_case "receive" `Quick test_emit_receive
         ; Alcotest.test_case "string special escapes" `Quick test_emit_string_special_escapes
         ; Alcotest.test_case "atom backslash" `Quick test_emit_atom_backslash
+        ; Alcotest.test_case "escape control byte atom" `Quick test_escape_control_byte_atom
+        ; Alcotest.test_case "escape control byte string" `Quick test_escape_control_byte_string
         ]
     ; "modules",
         [ Alcotest.test_case "hello structure" `Quick test_emit_hello_module
@@ -358,6 +423,8 @@ let () =
         ; Alcotest.test_case "seq erlc" `Quick test_emit_seq_erlc
         ; Alcotest.test_case "try erlc" `Quick test_emit_try_erlc
         ; Alcotest.test_case "empty module" `Quick test_emit_empty_module
+        ; Alcotest.test_case "pat_alias erlc" `Quick test_emit_pat_alias_erlc
+        ; Alcotest.test_case "escaped atom erlc" `Quick test_emit_escaped_atom_erlc
         ; Alcotest.test_case "constants and attrs" `Quick test_emit_constants_and_attrs
         ]
     ]

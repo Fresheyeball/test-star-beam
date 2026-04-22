@@ -15,6 +15,10 @@ type pat =
   | Pat_tuple of pat list
   | Pat_cons of pat * pat
   | Pat_wildcard
+  | Pat_alias of string * pat
+    (** [Pat_alias (v, p)] emits Core Erlang's [v = p] — matches [p] and
+        also binds the matched value to [v]. Used to bring record scrutinees
+        into scope for field extraction. *)
 
 type expr =
   | E_lit of literal

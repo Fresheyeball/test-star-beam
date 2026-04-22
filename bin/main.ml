@@ -22,8 +22,7 @@ let with_compiled input f =
     else Fstar_beam.Ingest.load_ast in
   match (try Ok (loader input) with e -> Error (Printexc.to_string e)) with
   | Error msg ->
-    Printf.eprintf "Error loading %s: %s\n" input msg;
-    `Error (false, "failed to load AST")
+    `Error (false, Printf.sprintf "loading %s: %s" input msg)
   | Ok m ->
     let cerl = Fstar_beam.Translate.translate_module m in
     let text = Fstar_beam.Emit.emit_module cerl in

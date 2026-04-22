@@ -11,16 +11,25 @@ open FStar.List.Tot
 type env = {
   current_module : list string;
   fresh_counter : nat;
-  ctor_arities : list (FstarAst.path & nat);
   fun_arities : list (FstarAst.path & nat);
 }
 
 let empty_env (mod_name : list string) : env = {
   current_module = mod_name;
   fresh_counter = 0;
-  ctor_arities = [];
   fun_arities = [];
 }
+
+(** Sentinel pattern/expr used when a translation invariant is violated.
+    F* lacks native exceptions in pure code, so we emit a recognizable atom
+    instead of crashing. The OCaml version raises a structured error here;
+    once this module grows a proper error-return type, these sentinels should
+    be replaced with real Result/Either values. *)
+let translation_error (tag : string) : CoreErlang.pat =
+  Pat_lit (Lit_atom ("translation_error_" ^ tag))
+
+let translation_error_expr (tag : string) : CoreErlang.expr =
+  E_lit (Lit_atom ("translation_error_" ^ tag))
 
 (** Generate a fresh variable name *)
 let fresh_var (env : env) (prefix : string) : string & env =
@@ -95,12 +104,12 @@ and translate_ctor_pat (env : env) (path : FstarAst.path) (pats : list FstarAst.
   else if Runtime.is_list_cons path then
     match pats' with
     | [h; t] -> Pat_cons h t
-    | _ -> Pat_tuple (Pat_lit (Lit_atom (snd path)) :: pats')
+    | _ -> translation_error "cons_arity"
   else if Runtime.is_option_none path then Pat_lit (Lit_atom "none")
   else if Runtime.is_option_some path then
     match pats' with
     | [x] -> Pat_tuple [Pat_lit (Lit_atom "some"); x]
-    | _ -> Pat_tuple (Pat_lit (Lit_atom "some") :: pats')
+    | _ -> translation_error "some_arity"
   else match pats' with
     | [] -> Pat_lit (Lit_atom (NameMangling.mangle_ctor path))
     | _ -> Pat_tuple (Pat_lit (Lit_atom (NameMangling.mangle_ctor path)) :: pats')
@@ -246,12 +255,12 @@ and translate_ctor (env : env) (path : FstarAst.path) (args : list FstarAst.expr
   else if Runtime.is_list_cons path then
     match args' with
     | [h; t] -> E_cons h t
-    | _ -> E_tuple (E_lit (Lit_atom (snd path)) :: args')
+    | _ -> translation_error_expr "cons_arity"
   else if Runtime.is_option_none path then E_lit (Lit_atom "none")
   else if Runtime.is_option_some path then
     match args' with
     | [x] -> E_tuple [E_lit (Lit_atom "some"); x]
-    | _ -> E_tuple (E_lit (Lit_atom "some") :: args')
+    | _ -> translation_error_expr "some_arity"
   else match args' with
     | [] -> E_lit (Lit_atom (NameMangling.mangle_ctor path))
     | _ -> E_tuple (E_lit (Lit_atom (NameMangling.mangle_ctor path)) :: args')
@@ -284,23 +293,6 @@ and translate_if (env : env) (cond : FstarAst.expr) (then_e : FstarAst.expr) (el
 
 let translate_expr = translate_expr_impl
 
-(** Register constructor arities from type declarations *)
-let register_ctors (env : env) (items : list FstarAst.module_item) : Dv env =
-  List.fold_left (fun env item ->
-    match item with
-    | MI_type decls ->
-      List.fold_left (fun env (_, _, body_opt) ->
-        match body_opt with
-        | Some (TD_variant ctors) ->
-          List.fold_left (fun env (cname, args) ->
-            let path = (env.current_module, cname) in
-            { env with ctor_arities = (path, List.length args) :: env.ctor_arities }
-          ) env ctors
-        | _ -> env
-      ) env decls
-    | _ -> env
-  ) env items
-
 (** Translate a top-level let binding to function definitions *)
 let translate_top_let (env : env) (binding : FstarAst.let_binding) : Dv (list CoreErlang.fundef) =
   let (_, defs) = binding in
@@ -322,7 +314,6 @@ let translate_top_let (env : env) (binding : FstarAst.let_binding) : Dv (list Co
 (** Translate an entire F* module to Core Erlang *)
 let translate_module (m : FstarAst.fstar_module) : Dv CoreErlang.cerl_module =
   let env = empty_env m.m_name in
-  let env = register_ctors env m.m_body in
   (* First pass: collect function arities *)
   let env = List.fold_left (fun env item ->
     match item with
@@ -337,6 +328,10 @@ let translate_module (m : FstarAst.fstar_module) : Dv CoreErlang.cerl_module =
     match item with
     | MI_let binding -> translate_top_let env binding
     | MI_type _ -> []
+    (* TODO: the OCaml backend surfaces Warn_exception_dropped here.
+       This F* version silently drops MI_exn items because pure Tot/Dv
+       can't emit warnings. Once translate_module grows a warnings-return
+       type (or an effect) we should mirror the OCaml warning emission. *)
     | MI_exn _ _ -> []
   ) m.m_body in
   let exports = List.map (fun (d : CoreErlang.fundef) -> d.fd_name) defs in

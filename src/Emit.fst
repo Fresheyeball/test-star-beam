@@ -47,6 +47,7 @@ let rec emit_pat (p : pat) : Tot string (decreases p) =
   | Pat_tuple ps -> "{" ^ join ", " (List.Tot.map emit_pat ps) ^ "}"
   | Pat_cons h t -> "[" ^ emit_pat h ^ " | " ^ emit_pat t ^ "]"
   | Pat_wildcard -> "_"
+  | Pat_alias v p -> v ^ " = " ^ emit_pat p
 
 let rec emit_expr (e : expr) : Dv string =
   match e with

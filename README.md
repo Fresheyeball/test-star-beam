@@ -199,7 +199,12 @@ test/golden/     .fst fixtures, .core golden files, .expected stdout
 
 ### Architecture
 
-The core translation logic is written in F\* (`src/`) for eventual verification. Hand-written OCaml equivalents in `lib/` are used until F\* extraction is automated. The F\* compiler dependency is isolated to a single module (`ingest.ml`).
+The core translation logic lives in `lib/` (OCaml — the live compiler).
+Parallel F\* sources in `src/` capture the same algorithms for eventual
+verification, but they are **currently out of sync with `lib/`** and are
+not yet extracted into the build — treat them as a design reference, not
+as executable code. Closing that gap (wiring F\* extraction into `dune`
+and making `src/` the source of truth) is tracked as a separate effort.
 
 ```
 lib/core_erlang.ml     Core Erlang AST types
@@ -245,8 +250,11 @@ FStarBeam is functional for pure F\* programs. The full pipeline — verify, tra
 - 99 tests, 99.12% code coverage, warnings-as-errors
 
 **Not yet implemented:**
-- `ingest.ml` — .ast file deserialization (requires linking against `fstar.compiler`)
+- `.ast` file deserialization (stub in `ingest.ml`; the `.ml` loader from
+  `fstar.exe --codegen OCaml` is the primary path and is fully wired up)
 - Mutual recursion across modules
-- Exception handling (`MI_exn` declarations are silently dropped)
+- Exception handling — `MI_exn` declarations are dropped with a warning
 - Binary/bitstring types
-- Process primitives (spawn, send, receive)
+- Process primitives (spawn, send, receive) — AST nodes exist in
+  `core_erlang.ml` and the emitter is tested against erlc, but the
+  translator doesn't generate them yet

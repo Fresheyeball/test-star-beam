@@ -3,10 +3,15 @@
  (modules beam_cases)
  (libraries fstar_beam))
 
+(library
+ (name test_translate_helpers)
+ (modules test_translate_helpers)
+ (libraries fstar_beam alcotest))
+
 (tests
- (names test_emit test_translate test_name_mangling test_beam test_ingest)
- (modules test_emit test_translate test_name_mangling test_beam test_ingest)
- (libraries fstar_beam beam_cases alcotest)
+ (names test_emit test_translate_basic test_translate_patterns test_translate_application test_translate_modules test_name_mangling test_beam test_ingest)
+ (modules test_emit test_translate_basic test_translate_patterns test_translate_application test_translate_modules test_name_mangling test_beam test_ingest)
+ (libraries fstar_beam beam_cases test_translate_helpers alcotest)
  (deps (glob_files golden/*.core) (glob_files golden/*.expected)))
 
 (executable

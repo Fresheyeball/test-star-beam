@@ -18,6 +18,7 @@ type pat =
   | Pat_tuple : list pat -> pat
   | Pat_cons : pat -> pat -> pat
   | Pat_wildcard : pat
+  | Pat_alias : string -> pat -> pat
 
 noeq
 type expr =

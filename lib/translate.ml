@@ -3,24 +3,35 @@
 module FA = Fstar_ast
 module CE = Core_erlang
 
+(** Non-fatal issues surfaced during translation. Callers decide whether to
+    print, log, or assert on them. *)
+type warning =
+  | Warn_exception_dropped of string  (** [MI_exn name] — not yet supported *)
+
+let pp_warning = function
+  | Warn_exception_dropped name ->
+    Printf.sprintf "exception declaration '%s' dropped: exception handling is not yet supported" name
+
+(** Fatal translation errors raised when the input AST violates invariants
+    the translator assumes (e.g. [Cons] with != 2 arguments from ingest). *)
+exception Translation_error of string
+
 type env = {
   current_module : string list;
   fresh_counter : int;
-  ctor_arities : (FA.path * int) list;
-  fun_arities : (FA.path * int) list;
+  fun_arities : int Runtime.PathMap.t;
   (* Top-level value bindings (arity 0, no explicit unit arg). Core Erlang
      modules only export functions, so these get emitted as zero-arity
      fundefs — [translate_name] auto-applies references to them so callers
      receive the stored value rather than a function reference. *)
-  value_bindings : FA.path list;
+  value_bindings : unit Runtime.PathMap.t;
 }
 
 let empty_env mod_name = {
   current_module = mod_name;
   fresh_counter = 0;
-  ctor_arities = [];
-  fun_arities = [];
-  value_bindings = [];
+  fun_arities = Runtime.PathMap.empty;
+  value_bindings = Runtime.PathMap.empty;
 }
 
 let fresh_var env prefix =
@@ -36,27 +47,10 @@ let fresh_vars env n prefix =
   in
   go [] env n
 
-(** Register constructor arities from type declarations *)
-let register_ctors env items =
-  let collect_item env = function
-    | FA.MI_type decls ->
-      List.fold_left (fun env (_name, _params, body_opt) ->
-        match body_opt with
-        | Some (FA.TD_variant ctors) ->
-          List.fold_left (fun env (cname, args) ->
-            let path = (env.current_module, cname) in
-            { env with ctor_arities = (path, List.length args) :: env.ctor_arities }
-          ) env ctors
-        | _ -> env
-      ) env decls
-    | _ -> env
-  in
-  List.fold_left collect_item env items
-
 (** Count leading lambdas in an expression — arity fallback when the type
     annotation is missing. *)
-let rec count_lambdas_top = function
-  | FA.E_fun (binders, body) -> List.length binders + count_lambdas_top body
+let rec count_lambdas = function
+  | FA.E_fun (binders, body) -> List.length binders + count_lambdas body
   | _ -> 0
 
 (** Compute the declared arity of a top-level let binding: from the type
@@ -64,7 +58,7 @@ let rec count_lambdas_top = function
 let arity_of_let_def (def : FA.let_def) =
   let base = match def.FA.ld_tysc with
     | Some (_tvars, ty) -> FA.arity_of_ty ty
-    | None -> count_lambdas_top def.FA.ld_body
+    | None -> count_lambdas def.FA.ld_body
   in
   if def.FA.ld_add_unit then max 1 base else base
 
@@ -73,16 +67,16 @@ let arity_of_let_def (def : FA.let_def) =
 let register_let_def env (def : FA.let_def) =
   let arity = arity_of_let_def def in
   let path = (env.current_module, def.FA.ld_name) in
-  let fun_arities = (path, arity) :: env.fun_arities in
+  let fun_arities = Runtime.PathMap.add path arity env.fun_arities in
   let value_bindings =
     if (not def.FA.ld_add_unit) && arity = 0
-    then path :: env.value_bindings
+    then Runtime.PathMap.add path () env.value_bindings
     else env.value_bindings
   in
   { env with fun_arities; value_bindings }
 
 let lookup_arity env path =
-  List.assoc_opt path env.fun_arities
+  Runtime.PathMap.find_opt path env.fun_arities
 
 let get_arity env path default =
   match lookup_arity env path with Some a -> a | None -> default
@@ -155,7 +149,7 @@ and translate_name env ((mod_path, name) as path) =
       (List.map (fun v -> CE.E_var v) vars))
   | None ->
     begin match Runtime.is_short_circuit_op path with
-    | Some _ -> translate_short_circuit_ref env path
+    | Some is_and -> translate_short_circuit_ref env is_and
     | None ->
       let fn = Name_mangling.mangle_fun_name name in
       let arity = get_arity env path 0 in
@@ -163,7 +157,7 @@ and translate_name env ((mod_path, name) as path) =
         (* Top-level value bindings (arity 0, no add_unit) are emitted as
            zero-arity fundefs; referencing them bare should yield the
            stored value, not a function reference — so auto-apply. *)
-        if List.mem path env.value_bindings then
+        if Runtime.PathMap.mem path env.value_bindings then
           CE.E_apply (CE.E_fname { fn_name = fn; fn_arity = 0 }, [])
         else
           CE.E_fname { fn_name = fn; fn_arity = arity }
@@ -183,11 +177,7 @@ and translate_name env ((mod_path, name) as path) =
     end
 
 (** Eta-expand a short-circuit operator when referenced without application *)
-and translate_short_circuit_ref env path =
-  let is_and = match Runtime.is_short_circuit_op path with
-    | Some b -> b
-    | None -> assert false (* only called when is_short_circuit_op matched *)
-  in
+and translate_short_circuit_ref env is_and =
   let (va, env') = fresh_var env "A" in
   let (vb, _env'') = fresh_var env' "B" in
   CE.E_fun ([va; vb], make_short_circuit_case is_and (CE.E_var va) (CE.E_var vb))
@@ -220,11 +210,6 @@ and translate_def env (def : FA.let_def) =
     CE.E_fun (["_unit"], body)
   else
     body
-
-(** Count nested lambdas to determine arity when type annotation is missing *)
-and count_lambdas = function
-  | FA.E_fun (binders, body) -> List.length binders + count_lambdas body
-  | _ -> 0
 
 (** Function application — handle builtins, short-circuit ops, saturated/partial/over *)
 and translate_app env f args =
@@ -298,13 +283,21 @@ and translate_app env f args =
 
 (** Short-circuit && and || — desugar to case expressions *)
 and translate_short_circuit env is_and args =
+  let op_name = if is_and then "&&" else "||" in
   match args with
   | [a; b] ->
     make_short_circuit_case is_and (translate_expr env a) (translate_expr env b)
   | [a] ->
     let (vb, _env') = fresh_var env "B" in
     CE.E_fun ([vb], make_short_circuit_case is_and (translate_expr env a) (CE.E_var vb))
-  | _ -> assert false (* &&/|| are binary operators *)
+  | [] ->
+    (* Bare reference would have taken the [translate_short_circuit_ref] path;
+       an empty-arg E_app reaching here means malformed input. *)
+    raise (Translation_error (Printf.sprintf
+      "%s applied with no arguments" op_name))
+  | _ ->
+    raise (Translation_error (Printf.sprintf
+      "%s is binary but received %d arguments" op_name (List.length args)))
 
 (** Lambda — collapse nested lambdas into single multi-arg fun *)
 and translate_fun env binders body =
@@ -323,22 +316,34 @@ and translate_match env scrut branches =
   CE.E_case (scrut', clauses)
 
 and translate_branch env (pat, guard_opt, body) =
-  let pat' = translate_pat env pat in
+  let (pat', field_lets) = translate_pat env pat in
   let guard' = match guard_opt with
     | Some g -> translate_expr env g
     | None -> CE.true_guard
   in
   let body' = translate_expr env body in
-  CE.{ cl_pats = [pat']; cl_guard = guard'; cl_body = body' }
+  let body_with_lets = List.fold_right (fun (name, get_expr) acc ->
+    CE.E_let ([name], get_expr, acc)
+  ) field_lets body' in
+  CE.{ cl_pats = [pat']; cl_guard = guard'; cl_body = body_with_lets }
 
-(** Pattern translation — mirrors ADT encoding *)
+(** Pattern translation — returns (pattern, field_lets).
+    [field_lets] is a list of [(name, expr)] pairs to prepend as lets in the
+    branch body (used for record patterns, which Core Erlang lacks native
+    support for). *)
 and translate_pat env = function
-  | FA.P_wild -> CE.Pat_wildcard
-  | FA.P_const c -> translate_const_pat c
-  | FA.P_var id -> CE.Pat_var (Name_mangling.mangle_var id)
+  | FA.P_wild -> (CE.Pat_wildcard, [])
+  | FA.P_const c -> (translate_const_pat c, [])
+  | FA.P_var id -> (CE.Pat_var (Name_mangling.mangle_var id), [])
   | FA.P_ctor (path, pats) -> translate_ctor_pat env path pats
-  | FA.P_tuple pats -> CE.Pat_tuple (List.map (translate_pat env) pats)
+  | FA.P_tuple pats ->
+    let (pats', lets) = translate_pat_list env pats in
+    (CE.Pat_tuple pats', lets)
   | FA.P_record fields -> translate_record_pat env fields
+
+and translate_pat_list env pats =
+  let (pats', lets_lists) = List.split (List.map (translate_pat env) pats) in
+  (pats', List.concat lets_lists)
 
 and translate_const_pat = function
   | FA.C_unit   -> CE.Pat_lit (Lit_atom "ok")
@@ -347,29 +352,59 @@ and translate_const_pat = function
   | FA.C_string s -> CE.Pat_lit (Lit_string s)
   | FA.C_char c -> CE.Pat_lit (Lit_integer (string_of_int (Char.code c)))
 
-(** Constructor pattern — special-case lists and options *)
-and translate_ctor_pat env path pats =
-  let pats' = List.map (translate_pat env) pats in
-  if Runtime.is_list_nil path then CE.Pat_lit Lit_nil
-  else if Runtime.is_list_cons path then
-    begin match pats' with
-    | [h; t] -> CE.Pat_cons (h, t)
-    | _ -> assert false (* Cons always has exactly 2 args *)
-    end
-  else if Runtime.is_option_none path then CE.Pat_lit (Lit_atom "none")
-  else if Runtime.is_option_some path then
-    begin match pats' with
-    | [x] -> CE.Pat_tuple [CE.Pat_lit (Lit_atom "some"); x]
-    | _ -> assert false (* Some always has exactly 1 arg *)
-    end
-  else match pats' with
-    | [] -> CE.Pat_lit (Lit_atom (Name_mangling.mangle_ctor path))
-    | _ -> CE.Pat_tuple (CE.Pat_lit (Lit_atom (Name_mangling.mangle_ctor path)) :: pats')
+and path_to_string ((mods, name) : FA.path) =
+  String.concat "." (mods @ [name])
 
-(** Record pattern — Core Erlang lacks map patterns, so we use wildcard
-    and let the body extract fields via maps:get *)
-and translate_record_pat _env _fields =
-  CE.Pat_wildcard
+(** Constructor pattern — special-case lists and options.
+    Returns [(pattern, lets)]; [lets] propagates field-bindings from any
+    nested record patterns up to the enclosing branch body. *)
+and translate_ctor_pat env path pats =
+  let (pats', lets) = translate_pat_list env pats in
+  let pat =
+    if Runtime.is_list_nil path then CE.Pat_lit Lit_nil
+    else if Runtime.is_list_cons path then
+      match pats' with
+      | [h; t] -> CE.Pat_cons (h, t)
+      | _ -> raise (Translation_error (Printf.sprintf
+          "Cons pattern for %s must have exactly 2 arguments, got %d"
+          (path_to_string path) (List.length pats')))
+    else if Runtime.is_option_none path then CE.Pat_lit (Lit_atom "none")
+    else if Runtime.is_option_some path then
+      match pats' with
+      | [x] -> CE.Pat_tuple [CE.Pat_lit (Lit_atom "some"); x]
+      | _ -> raise (Translation_error (Printf.sprintf
+          "Some pattern for %s must have exactly 1 argument, got %d"
+          (path_to_string path) (List.length pats')))
+    else match pats' with
+      | [] -> CE.Pat_lit (Lit_atom (Name_mangling.mangle_ctor path))
+      | _ -> CE.Pat_tuple (CE.Pat_lit (Lit_atom (Name_mangling.mangle_ctor path)) :: pats')
+  in
+  (pat, lets)
+
+(** Record pattern — Core Erlang has no map patterns, so we alias the
+    matched value to a fresh variable, then emit [maps:get] lets for each
+    bound field that the branch body is later prefixed with. A nested
+    pattern inside a record field (e.g. [{x = Some y}]) would require
+    further decomposition we don't yet support — raises
+    [Translation_error] rather than silently dropping the constraint. *)
+and translate_record_pat env fields =
+  let (rec_var, _env') = fresh_var env "Rec" in
+  let lets = List.filter_map (fun (field, p) ->
+    match p with
+    | FA.P_wild -> None
+    | FA.P_var id ->
+      let name = Name_mangling.mangle_var id in
+      let get_expr =
+        remote_call "maps" "get"
+          [CE.E_lit (Lit_atom field); CE.E_var rec_var]
+      in
+      Some (name, get_expr)
+    | _ ->
+      raise (Translation_error (Printf.sprintf
+        "record field '%s': only variable and wildcard sub-patterns are supported"
+        field))
+  ) fields in
+  (CE.Pat_alias (rec_var, CE.Pat_wildcard), lets)
 
 (** Constructor expression — mirrors pattern encoding *)
 and translate_ctor env path args =
@@ -378,13 +413,17 @@ and translate_ctor env path args =
   else if Runtime.is_list_cons path then
     begin match args' with
     | [h; t] -> CE.E_cons (h, t)
-    | _ -> assert false (* Cons always has exactly 2 args *)
+    | _ -> raise (Translation_error (Printf.sprintf
+        "Cons expression for %s must have exactly 2 arguments, got %d"
+        (path_to_string path) (List.length args')))
     end
   else if Runtime.is_option_none path then CE.E_lit (Lit_atom "none")
   else if Runtime.is_option_some path then
     begin match args' with
     | [x] -> CE.E_tuple [CE.E_lit (Lit_atom "some"); x]
-    | _ -> assert false (* Some always has exactly 1 arg *)
+    | _ -> raise (Translation_error (Printf.sprintf
+        "Some expression for %s must have exactly 1 argument, got %d"
+        (path_to_string path) (List.length args')))
     end
   else match args' with
     | [] -> CE.E_lit (Lit_atom (Name_mangling.mangle_ctor path))
@@ -430,16 +469,20 @@ let translate_top_let env (_flavor, defs) =
     Some CE.{ fd_name = { fn_name = name; fn_arity = arity }; fd_body = body }
   ) defs
 
-(** Translate an entire F* module to Core Erlang *)
-let translate_module (m : FA.fstar_module) : CE.cerl_module =
+(** Translate an entire F* module to Core Erlang, returning any warnings
+    accumulated during translation alongside the result. *)
+let translate_module_warnings (m : FA.fstar_module) : CE.cerl_module * warning list =
   let env = empty_env m.m_name in
-  let env = register_ctors env m.m_body in
   let env = List.fold_left (fun env item ->
     match item with
     | FA.MI_let (_flavor, defs) ->
       List.fold_left register_let_def env defs
     | _ -> env
   ) env m.m_body in
+  let warnings = List.filter_map (function
+    | FA.MI_exn (name, _) -> Some (Warn_exception_dropped name)
+    | _ -> None
+  ) m.m_body in
   let defs = List.concat_map (fun item ->
     match item with
     | FA.MI_let binding -> translate_top_let env binding
@@ -447,9 +490,18 @@ let translate_module (m : FA.fstar_module) : CE.cerl_module =
     | FA.MI_exn _ -> []
   ) m.m_body in
   let exports = List.map (fun d -> d.CE.fd_name) defs in
-  CE.{
+  let cerl = CE.{
     mod_name = Name_mangling.mangle_module m.m_name;
     mod_exports = exports;
     mod_attrs = [];
     mod_defs = defs;
-  }
+  } in
+  (cerl, warnings)
+
+(** Translate an entire F* module to Core Erlang. Warnings are printed to
+    stderr; callers that need structured access should use
+    [translate_module_warnings]. *)
+let translate_module (m : FA.fstar_module) : CE.cerl_module =
+  let (cerl, warnings) = translate_module_warnings m in
+  List.iter (fun w -> Printf.eprintf "warning: %s\n" (pp_warning w)) warnings;
+  cerl
