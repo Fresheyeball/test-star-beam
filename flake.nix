@@ -25,16 +25,19 @@
           src = pkgs.lib.cleanSource ./.;
           duneVersion = "3";
 
-          # [pkgs.fstar] runs the extractor at build time: the library's
-          # core logic is written as F* sources in [src/], extracted to OCaml
-          # via [fstar.exe --codegen OCaml], and compiled into the library
-          # alongside the hand-written [lib/] modules. See [src/dune].
+          # [pkgs.fstar] ships both [fstar.exe] (extractor binary, needs
+          # to be on PATH at build time => [nativeBuildInputs]) and the
+          # OCaml runtime library [fstar.lib] (linked into the extracted
+          # [.ml], needs OCAMLPATH entry => [buildInputs]). Listing it in
+          # both is the standard dune-in-nix idiom for packages that are
+          # simultaneously a tool and a library.
           nativeBuildInputs = [ pkgs.fstar ];
 
           buildInputs = with ocamlPackages; [
             cmdliner
             alcotest
             bisect_ppx
+            pkgs.fstar
           ];
 
           nativeCheckInputs = [ pkgs.erlang ];
