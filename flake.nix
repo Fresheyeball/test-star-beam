@@ -45,6 +45,14 @@
           doCheck = true;
         };
 
+        # Runtime library modules (fstar_pervasives, fstar_list, fstar_io, …)
+        # compiled to BEAM. Emits a canonical OTP application layout:
+        #
+        #     $out/lib/fstar_beam/ebin/*.beam
+        #     $out/lib/fstar_beam/ebin/fstar_beam.app
+        #
+        # Downstream consumers put `${erlangRuntime}/lib` on ERL_LIBS and the
+        # VM discovers the `fstar_beam` application automatically.
         erlangRuntime = pkgs.stdenv.mkDerivation {
           pname = "fstar-beam-runtime";
           version = "0.1.0";
@@ -63,6 +71,103 @@
             mkdir -p $out/lib/fstar_beam/ebin
             cp ebin/*.beam $out/lib/fstar_beam/ebin/
             cp src/fstar_beam.app.src $out/lib/fstar_beam/ebin/fstar_beam.app
+          '';
+        };
+
+        # Build a downstream project's F* sources into a canonical
+        # `fstar_beam` OTP application — runtime beams + user-extracted
+        # beams together under a single code-path entry.
+        #
+        # Arguments:
+        #   src       : directory with .fst sources
+        #   name      : derivation pname (default "fstar-app")
+        #   version   : derivation version (default "0.1.0")
+        #   firstBuild: list of .fst filenames that must be built before the
+        #               rest (e.g. shared-type modules that everything else
+        #               imports). Order is preserved.
+        #   skip      : list of .fst filenames to ignore (e.g. KaRaMeL-only
+        #               modules that target WASM, not BEAM).
+        #   extraInputs: extra nativeBuildInputs (defaults to just erlang).
+        #
+        # Output layout:
+        #
+        #     $out/lib/fstar_beam/ebin/*.beam         # runtime + user modules
+        #     $out/lib/fstar_beam/ebin/fstar_beam.app # populated module list
+        #
+        # Consumers set `ERL_LIBS=${buildFstarApp {…}}/lib:…` and every
+        # F*-extracted module becomes loadable via `code:ensure_loaded/1` with
+        # no further wiring.
+        buildFstarApp = {
+          src,
+          name ? "fstar-app",
+          version ? "0.1.0",
+          firstBuild ? [],
+          skip ? [],
+          extraInputs ? [],
+        }: pkgs.stdenv.mkDerivation {
+          pname = name;
+          inherit version src;
+
+          nativeBuildInputs = [ wrappedBinary pkgs.fstar pkgs.erlang ] ++ extraInputs;
+
+          buildPhase = let
+            firstBuildQuoted = pkgs.lib.concatMapStringsSep " "
+              (f: pkgs.lib.escapeShellArg f) firstBuild;
+          in ''
+            mkdir -p ebin
+
+            # Modules that must be compiled before the rest (shared types,
+            # etc.). Build them in the caller-specified order.
+            ${pkgs.lib.optionalString (firstBuild != []) ''
+              for f in ${firstBuildQuoted}; do
+                echo "Building (first) $f..."
+                fstar-beam build "$f" --output-dir ebin
+              done
+            ''}
+
+            # Build everything else, excluding already-built and skip-listed.
+            for f in *.fst; do
+              ${pkgs.lib.optionalString (firstBuild != []) ''
+                case "$f" in
+                  ${pkgs.lib.concatMapStringsSep "|" (f: pkgs.lib.escapeShellArg f) firstBuild})
+                    continue;;
+                esac
+              ''}
+              ${pkgs.lib.optionalString (skip != []) ''
+                case "$f" in
+                  ${pkgs.lib.concatMapStringsSep "|" (f: pkgs.lib.escapeShellArg f) skip})
+                    echo "Skipping $f (in skip list)"
+                    continue;;
+                esac
+              ''}
+              echo "Building $f..."
+              fstar-beam build "$f" --output-dir ebin
+            done
+          '';
+
+          # Install into canonical OTP layout. The `.app` file's module list
+          # is regenerated from the actual built beams so downstream callers
+          # can `application:ensure_all_started(fstar_beam)` and have every
+          # user module visible to `application:get_key/2`.
+          installPhase = ''
+            mkdir -p $out/lib/fstar_beam/ebin
+            cp ebin/*.beam $out/lib/fstar_beam/ebin/
+            cp ${erlangRuntime}/lib/fstar_beam/ebin/*.beam $out/lib/fstar_beam/ebin/
+
+            mods=""
+            for b in $out/lib/fstar_beam/ebin/*.beam; do
+              base="$(basename "$b" .beam)"
+              if [ -z "$mods" ]; then mods="$base"; else mods="$mods, $base"; fi
+            done
+
+            cat > $out/lib/fstar_beam/ebin/fstar_beam.app <<EOF
+{application, fstar_beam,
+ [{description, "FStarBeam runtime + verified modules"},
+  {vsn, "${version}"},
+  {modules, [$mods]},
+  {registered, []},
+  {applications, [kernel, stdlib]}]}.
+EOF
           '';
         };
 
@@ -109,6 +214,13 @@
           unwrapped = fstar-beam;
         };
 
+        # Library functions for downstream flakes. Expose the canonical
+        # OTP-app builder so consumers don't have to hand-roll the install
+        # phase and mis-name the output directory.
+        lib = {
+          inherit buildFstarApp erlangRuntime;
+        };
+
         checks = {
           build = fstar-beam;
           integration = pkgs.stdenv.mkDerivation {
@@ -131,6 +243,66 @@
             '';
           };
           runtime = erlangRuntime;
+
+          # Exercise buildFstarApp on a tiny Factorial module and verify the
+          # resulting OTP layout is discoverable via ERL_LIBS. This is the
+          # contract downstream projects depend on: put `${app}/lib` on
+          # ERL_LIBS and `code:ensure_loaded/1` must find user modules with
+          # no extra wiring.
+          build-fstar-app = let
+            factorialApp = buildFstarApp {
+              name = "factorial-app";
+              src = ./test/integration;
+              # Only build Factorial.fst; everything else lives in integration
+              # tests that exercise different codegen paths and aren't needed
+              # for this layout check.
+              skip = [
+                "Adt.fst" "Basic.fst" "HigherOrder.fst" "Lists.fst"
+                "RecordFold.fst" "RecordPattern.fst" "Records.fst"
+                "Tuple.fst" "ValueBindings.fst"
+              ];
+            };
+          in pkgs.stdenv.mkDerivation {
+            pname = "build-fstar-app-check";
+            version = "0.1.0";
+            dontUnpack = true;
+            dontConfigure = true;
+            dontBuild = true;
+            doCheck = true;
+            nativeBuildInputs = [ pkgs.erlang ];
+            checkPhase = ''
+              runHook preCheck
+
+              # 1. Canonical OTP layout: ebin under app name, .app present.
+              test -f ${factorialApp}/lib/fstar_beam/ebin/factorial.beam \
+                || { echo "FAIL: factorial.beam missing"; exit 1; }
+              test -f ${factorialApp}/lib/fstar_beam/ebin/fstar_pervasives.beam \
+                || { echo "FAIL: fstar_pervasives.beam missing"; exit 1; }
+              test -f ${factorialApp}/lib/fstar_beam/ebin/fstar_beam.app \
+                || { echo "FAIL: fstar_beam.app missing"; exit 1; }
+
+              # 2. .app module list is populated, not empty.
+              if ! grep -q 'factorial' ${factorialApp}/lib/fstar_beam/ebin/fstar_beam.app; then
+                echo "FAIL: .app does not list 'factorial'"
+                cat ${factorialApp}/lib/fstar_beam/ebin/fstar_beam.app
+                exit 1
+              fi
+
+              # 3. ERL_LIBS discovery actually works — the whole point.
+              export ERL_LIBS=${factorialApp}/lib
+              result=$(erl -noshell -eval \
+                'case code:ensure_loaded(factorial) of
+                   {module, factorial} -> io:format("OK~n");
+                   E -> io:format("FAIL: ~p~n", [E])
+                 end, halt().')
+              echo "ensure_loaded result: $result"
+              echo "$result" | grep -q '^OK$' \
+                || { echo "FAIL: factorial not loadable via ERL_LIBS"; exit 1; }
+
+              runHook postCheck
+            '';
+            installPhase = "mkdir -p $out";
+          };
         };
 
         apps = {
