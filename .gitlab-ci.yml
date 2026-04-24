@@ -28,6 +28,14 @@ checks:build:
   script:
     - nix build .#checks.x86_64-linux.build --no-link --print-build-logs
   stage: test
+checks:build-fstar-app:
+  needs:
+    - packages:default
+    - packages:runtime
+    - packages:unwrapped
+  script:
+    - nix build .#checks.x86_64-linux.build-fstar-app --no-link --print-build-logs
+  stage: test
 checks:integration:
   needs:
     - packages:default
