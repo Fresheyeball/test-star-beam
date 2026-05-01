@@ -396,7 +396,13 @@ let test_emit_let_multi_var () =
 let test_emit_empty_module () =
   let m = { mod_name = "empty"; mod_exports = []; mod_defs = [] } in
   let text = emit_module m in
-  Alcotest.(check bool) "valid empty module" true (contains text "module 'empty' []");
+  (* `module_info/0` and `module_info/1` are emitted unconditionally so the
+     resulting BEAM is introspectable. An empty module exports just those. *)
+  Alcotest.(check bool) "module name" true (contains text "module 'empty' [");
+  Alcotest.(check bool) "module_info/0 exported" true
+    (contains text "'module_info'/0");
+  Alcotest.(check bool) "module_info/1 exported" true
+    (contains text "'module_info'/1");
   assert_erlc_accepts "erlc accepts empty module" text
 
 let test_emit_string_special_escapes () =

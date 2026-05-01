@@ -1,5 +1,7 @@
 module 'beam_factorial' ['fac'/1,
-                    'main'/1]
+                    'main'/1,
+             'module_info'/0,
+             'module_info'/1]
     attributes []
 
 'fac'/1 =
@@ -15,4 +17,12 @@ module 'beam_factorial' ['fac'/1,
     fun (_unit) ->
           do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (apply 'fac'/1 (10)))
         call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
+
+'module_info'/0 =
+    fun () ->
+          call 'erlang':'get_module_info' ('beam_factorial')
+
+'module_info'/1 =
+    fun (Key) ->
+          call 'erlang':'get_module_info' ('beam_factorial', Key)
 end

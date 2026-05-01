@@ -1,5 +1,7 @@
 module 'beam_option' ['get_or_zero'/1,
-                    'main'/1]
+                    'main'/1,
+             'module_info'/0,
+             'module_info'/1]
     attributes []
 
 'get_or_zero'/1 =
@@ -17,4 +19,12 @@ module 'beam_option' ['get_or_zero'/1,
         do  call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
         do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (apply 'get_or_zero'/1 ('none')))
         call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
+
+'module_info'/0 =
+    fun () ->
+          call 'erlang':'get_module_info' ('beam_option')
+
+'module_info'/1 =
+    fun (Key) ->
+          call 'erlang':'get_module_info' ('beam_option', Key)
 end

@@ -426,6 +426,13 @@ and infix_op_of_token = function
   | OP "||" -> Some (["Prims"], "op_BarBar")
   | _ -> None
 
+(* Operators that OCaml prints as bare identifiers (`mod`, `land`, ...).
+   Used by [parse_paren_expr] to recognise `(mod)` as a reference to
+   [Prims.op_Modulus] rather than a free variable. *)
+and op_path_of_ident_keyword = function
+  | "mod" -> Some (["Prims"], "op_Modulus")
+  | _ -> None
+
 and parse_infix_expr s =
   let e = parse_app_expr s in
   let rec chain left =
@@ -552,6 +559,17 @@ and parse_paren_expr s =
   advance s; (* ( *)
   match peek s with
   | RPAREN -> advance s; FA.E_const FA.C_unit
+  (* `(mod)`, `(land)`, etc. — OCaml extracts F* infix operators that look
+     like identifiers using parenthesised prefix form. Without this case
+     the parser would treat them as ordinary local variables and the
+     translator would emit an unbound-variable Core Erlang term. *)
+  | IDENT name
+    when (match s.toks with _ :: RPAREN :: _ -> true | _ -> false)
+         && Option.is_some (op_path_of_ident_keyword name) ->
+    advance s; advance s; (* IDENT, RPAREN *)
+    (match op_path_of_ident_keyword name with
+     | Some p -> FA.E_name p
+     | None -> assert false)
   | _ ->
     let e = parse_expr s in
     if peek s = COMMA then begin

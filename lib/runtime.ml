@@ -36,3 +36,13 @@ let is_list_cons = R.is_list_cons
 let is_option_none = R.is_option_none
 let is_option_some = R.is_option_some
 let is_short_circuit_op = R.is_short_circuit_op
+
+(* Discriminator predicates for `Nil?` / `Cons?` / `None?` / `Some?` —
+   F* extracts these to functions named [uu___is_<Ctor>] and the
+   translator emits an inline case-expression instead of a call into a
+   non-existent `prims:uu___is_nil` module. *)
+type list_disc = R.list_disc = LD_nil | LD_cons
+type option_disc = R.option_disc = OD_none | OD_some
+
+let is_list_discriminator = R.is_list_discriminator
+let is_option_discriminator = R.is_option_discriminator

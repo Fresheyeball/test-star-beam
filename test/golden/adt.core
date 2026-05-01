@@ -1,5 +1,7 @@
 module 'beam_adt' ['to_str'/1,
-                    'main'/1]
+                    'main'/1,
+             'module_info'/0,
+             'module_info'/1]
     attributes []
 
 'to_str'/1 =
@@ -17,4 +19,12 @@ module 'beam_adt' ['to_str'/1,
     fun (_unit) ->
           do  call 'io':'put_chars' (apply 'to_str'/1 ('Green'))
         call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
+
+'module_info'/0 =
+    fun () ->
+          call 'erlang':'get_module_info' ('beam_adt')
+
+'module_info'/1 =
+    fun (Key) ->
+          call 'erlang':'get_module_info' ('beam_adt', Key)
 end

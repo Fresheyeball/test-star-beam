@@ -1,4 +1,6 @@
-module 'beam_locallet' ['main'/1]
+module 'beam_locallet' ['main'/1,
+             'module_info'/0,
+             'module_info'/1]
     attributes []
 
 'main'/1 =
@@ -9,4 +11,12 @@ module 'beam_locallet' ['main'/1]
             call 'erlang':'*' (X, 3)
         in  do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (Y))
         call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
+
+'module_info'/0 =
+    fun () ->
+          call 'erlang':'get_module_info' ('beam_locallet')
+
+'module_info'/1 =
+    fun (Key) ->
+          call 'erlang':'get_module_info' ('beam_locallet', Key)
 end

@@ -1,4 +1,6 @@
-module 'beam_boolean' ['main'/1]
+module 'beam_boolean' ['main'/1,
+             'module_info'/0,
+             'module_info'/1]
     attributes []
 
 'main'/1 =
@@ -27,4 +29,12 @@ module 'beam_boolean' ['main'/1]
               call 'erlang':'list_to_binary' ("false")
         end)
         call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
+
+'module_info'/0 =
+    fun () ->
+          call 'erlang':'get_module_info' ('beam_boolean')
+
+'module_info'/1 =
+    fun (Key) ->
+          call 'erlang':'get_module_info' ('beam_boolean', Key)
 end

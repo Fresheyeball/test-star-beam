@@ -1,5 +1,7 @@
 module 'beam_lists' ['hd_or_zero'/1,
-                    'main'/1]
+                    'main'/1,
+             'module_info'/0,
+             'module_info'/1]
     attributes []
 
 'hd_or_zero'/1 =
@@ -15,4 +17,12 @@ module 'beam_lists' ['hd_or_zero'/1,
     fun (_unit) ->
           do  call 'io':'put_chars' (call 'erlang':'integer_to_binary' (apply 'hd_or_zero'/1 ([42 | []])))
         call 'io':'put_chars' (call 'erlang':'list_to_binary' ("\n"))
+
+'module_info'/0 =
+    fun () ->
+          call 'erlang':'get_module_info' ('beam_lists')
+
+'module_info'/1 =
+    fun (Key) ->
+          call 'erlang':'get_module_info' ('beam_lists', Key)
 end

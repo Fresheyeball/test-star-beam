@@ -128,6 +128,35 @@ let make_short_circuit_case (is_and : bool) (scrut : CoreErlang.expr)
   if is_and then make_bool_case scrut eval_branch (E_lit (Lit_atom "false"))
   else make_bool_case scrut (E_lit (Lit_atom "true")) eval_branch
 
+(* Discriminator predicates: F* extracts `Nil?`, `Cons?`, `None?`, `Some?`
+   to functions named `uu___is_<Ctor>`. The translator emits them as
+   inline case expressions instead of remote calls to a non-existent
+   `prims:uu___is_nil`/etc. module. *)
+let make_discriminator_case (scrut : CoreErlang.expr) (match_pat : CoreErlang.pat)
+  : CoreErlang.expr =
+  E_case scrut
+    [ { cl_pats = [match_pat]
+      ; cl_guard = true_guard
+      ; cl_body = E_lit (Lit_atom "true") }
+    ; { cl_pats = [Pat_wildcard]
+      ; cl_guard = true_guard
+      ; cl_body = E_lit (Lit_atom "false") } ]
+
+let list_disc_pat (d : Runtime.list_disc) : CoreErlang.pat =
+  match d with
+  | Runtime.LD_nil -> Pat_lit Lit_nil
+  | Runtime.LD_cons -> Pat_cons Pat_wildcard Pat_wildcard
+
+let option_disc_pat (d : Runtime.option_disc) : CoreErlang.pat =
+  match d with
+  | Runtime.OD_none -> Pat_lit (Lit_atom "none")
+  | Runtime.OD_some -> Pat_tuple [Pat_lit (Lit_atom "some"); Pat_wildcard]
+
+let make_discriminator_thunk (env : env) (match_pat : CoreErlang.pat)
+  : ML CoreErlang.expr =
+  let v = fresh_var env "X" in
+  E_fun [v] (make_discriminator_case (E_var v) match_pat)
+
 let rec split_at_aux (acc : list 'a) (i : int) (xs : list 'a)
   : Tot (list 'a & list 'a) (decreases xs) =
   if i = 0 then (List.rev acc, xs)
@@ -181,6 +210,12 @@ let rec translate_expr (env : env) (e : FstarAst.expr) : ML CoreErlang.expr =
 
 and translate_name (env : env) (path : FstarAst.path) : ML CoreErlang.expr =
   let (mod_path, name) = path in
+  match Runtime.is_list_discriminator path with
+  | Some d -> make_discriminator_thunk env (list_disc_pat d)
+  | None ->
+  match Runtime.is_option_discriminator path with
+  | Some d -> make_discriminator_thunk env (option_disc_pat d)
+  | None ->
   match Runtime.lookup path with
   | Some b ->
     let vars = fresh_vars env b.arity "A" in
@@ -246,6 +281,12 @@ and translate_app (env : env) (f : FstarAst.expr) (args : list FstarAst.expr)
      | Some is_and -> translate_short_circuit env is_and args
      | None ->
        let translated_args = List.map (translate_expr env) args in
+       match Runtime.is_list_discriminator path, translated_args with
+       | Some d, [a] -> make_discriminator_case a (list_disc_pat d)
+       | _, _ ->
+       match Runtime.is_option_discriminator path, translated_args with
+       | Some d, [a] -> make_discriminator_case a (option_disc_pat d)
+       | _, _ ->
        match Runtime.lookup path with
        | Some b ->
          let applied = List.length args in

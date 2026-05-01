@@ -112,3 +112,21 @@ let is_short_circuit_op (path : fstar_path) : option bool =
   if path = (["Prims"], "op_AmpAmp") then Some true
   else if path = (["Prims"], "op_BarBar") then Some false
   else None
+
+(** Built-in discriminators for the Prims/FStar.Pervasives.Native ADTs.
+    F* extracts `Nil?`, `Cons?`, `None?`, `Some?` to OCaml functions named
+    `uu___is_Nil` / `uu___is_Cons` / `uu___is_None` / `uu___is_Some`. The
+    translator special-cases these and emits an inline case expression
+    instead of an unbound `prims:uu___is_nil` remote call. *)
+type list_disc = | LD_nil | LD_cons
+type option_disc = | OD_none | OD_some
+
+let is_list_discriminator (path : fstar_path) : option list_disc =
+  if path = (["Prims"], "uu___is_Nil") then Some LD_nil
+  else if path = (["Prims"], "uu___is_Cons") then Some LD_cons
+  else None
+
+let is_option_discriminator (path : fstar_path) : option option_disc =
+  if path = (["FStar";"Pervasives";"Native"], "uu___is_None") then Some OD_none
+  else if path = (["FStar";"Pervasives";"Native"], "uu___is_Some") then Some OD_some
+  else None
