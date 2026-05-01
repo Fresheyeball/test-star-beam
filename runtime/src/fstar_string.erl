@@ -34,8 +34,16 @@ length(Str) -> byte_size(Str).
 -spec make(non_neg_integer(), char()) -> binary().
 make(N, Char) -> binary:copy(<<Char/utf8>>, N).
 
+%% F* `list_of_string` returns a list of codepoints. We accept any binary,
+%% not just well-formed UTF-8, because security-validation callers (e.g.
+%% bash injection scanners) must inspect arbitrary byte sequences without
+%% crashing. Invalid UTF-8 bytes are surfaced as their raw integer values.
 -spec list_of_string(binary()) -> [char()].
-list_of_string(Str) -> unicode:characters_to_list(Str).
+list_of_string(Str) ->
+    case unicode:characters_to_list(Str) of
+        L when is_list(L) -> L;
+        _ -> binary_to_list(Str)
+    end.
 
 -spec string_of_list([char()]) -> binary().
 string_of_list(L) -> unicode:characters_to_binary(L).
