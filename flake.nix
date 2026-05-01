@@ -53,12 +53,16 @@
         #
         # Downstream consumers put `${erlangRuntime}/lib` on ERL_LIBS and the
         # VM discovers the `fstar_beam` application automatically.
-        erlangRuntime = pkgs.stdenv.mkDerivation {
+        #
+        # Parameterised on `erlang` so downstream callers stuck on an older
+        # OTP (which can't read BEAM bytecode emitted by a newer erlc) can
+        # produce a runtime that matches their VM. Defaults to `pkgs.erlang`.
+        mkErlangRuntime = { erlang ? pkgs.erlang }: pkgs.stdenv.mkDerivation {
           pname = "fstar-beam-runtime";
           version = "0.1.0";
           src = ./runtime;
 
-          nativeBuildInputs = [ pkgs.erlang ];
+          nativeBuildInputs = [ erlang ];
 
           buildPhase = ''
             mkdir -p ebin
@@ -73,6 +77,8 @@
             cp src/fstar_beam.app.src $out/lib/fstar_beam/ebin/fstar_beam.app
           '';
         };
+
+        erlangRuntime = mkErlangRuntime {};
 
         # Build a downstream project's F* sources into a canonical
         # `fstar_beam` OTP application — runtime beams + user-extracted
@@ -97,6 +103,11 @@
         # Consumers set `ERL_LIBS=${buildFstarApp {…}}/lib:…` and every
         # F*-extracted module becomes loadable via `code:ensure_loaded/1` with
         # no further wiring.
+        # `erlang` may be overridden so the BEAM bytecode emitted here lines
+        # up with the OTP version that runs the consuming application. The
+        # `wrappedBinary` falls back to `pkgs.erlang/bin` only when the
+        # caller's PATH does not already supply `erlc`, so swapping `erlang`
+        # here is what actually selects the codec.
         buildFstarApp = {
           src,
           name ? "fstar-app",
@@ -104,11 +115,14 @@
           firstBuild ? [],
           skip ? [],
           extraInputs ? [],
-        }: pkgs.stdenv.mkDerivation {
+          erlang ? pkgs.erlang,
+        }: let
+          runtime = mkErlangRuntime { inherit erlang; };
+        in pkgs.stdenv.mkDerivation {
           pname = name;
           inherit version src;
 
-          nativeBuildInputs = [ wrappedBinary pkgs.fstar pkgs.erlang ] ++ extraInputs;
+          nativeBuildInputs = [ wrappedBinary pkgs.fstar erlang ] ++ extraInputs;
 
           buildPhase = let
             firstBuildQuoted = pkgs.lib.concatMapStringsSep " "
@@ -152,7 +166,7 @@
           installPhase = ''
             mkdir -p $out/lib/fstar_beam/ebin
             cp ebin/*.beam $out/lib/fstar_beam/ebin/
-            cp ${erlangRuntime}/lib/fstar_beam/ebin/*.beam $out/lib/fstar_beam/ebin/
+            cp ${runtime}/lib/fstar_beam/ebin/*.beam $out/lib/fstar_beam/ebin/
 
             mods=""
             for b in $out/lib/fstar_beam/ebin/*.beam; do
@@ -217,8 +231,12 @@ EOF
         # Library functions for downstream flakes. Expose the canonical
         # OTP-app builder so consumers don't have to hand-roll the install
         # phase and mis-name the output directory.
+        #
+        # `mkErlangRuntime { erlang = pkgs.beam.packages.erlang_27.erlang; }`
+        # lets a downstream project pick a different OTP without forking the
+        # flake input. `buildFstarApp` accepts the same `erlang` argument.
         lib = {
-          inherit buildFstarApp erlangRuntime;
+          inherit buildFstarApp erlangRuntime mkErlangRuntime;
         };
 
         checks = {
